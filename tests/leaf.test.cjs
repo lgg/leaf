@@ -626,7 +626,20 @@ test('fork version matches README, changelog and visible About version', () => {
   const marker='const README_CONTENT = '+String.fromCharCode(96);
   const at=html.indexOf(marker)+marker.length;
   const end=html.indexOf(String.fromCharCode(96)+';\n\n// ── Just Write mode',at);
-  assert.equal(html.slice(at,end).replace(/\\`/g, '`').replace(/\\\$\{/g, '${'), readme.trimEnd());
+  const embeddedReadme=html.slice(at,end).replace(/\\`/g, '`').replace(/\\\$\{/g, '${');
+  // The GitHub-only hero has remote badges and HTML. Keep the offline help
+  // in plain Markdown, with its substantive documentation synchronized.
+  const sharedStart='> **Windows 10/11 x64 early-access release candidate:**';
+  assert.ok(embeddedReadme.includes(sharedStart));
+  assert.ok(readme.includes(sharedStart));
+  assert.equal(embeddedReadme.slice(embeddedReadme.indexOf(sharedStart)), readme.trimEnd().slice(readme.indexOf(sharedStart)));
+  assert.ok(embeddedReadme.includes('v'+version));
+  assert.ok(readme.includes(embeddedReadme.split('\n\n')[2]));
+  assert.ok(readme.includes(embeddedReadme.split('\n\n')[1].split(' · ').slice(1).join(' · ')));
+  for (const [,url] of embeddedReadme.split('\n\n')[3].matchAll(/\]\((https:\/\/[^)]+)\)/g)) {
+    assert.ok(readme.includes(url), 'GitHub README must preserve '+url);
+  }
+  assert.ok(!embeddedReadme.includes('img.shields.io'), 'Offline help must not reference remote badges');
 });
 
 test('mobile markup is minimal, touch accessible and CSS overrides desktop', () => {

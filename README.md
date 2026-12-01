@@ -1,10 +1,30 @@
-# Leaf — distraction-free Markdown editor
+<div align="center">
 
-**Fork version: v1.11.5-lgg.1** · Based on [uncle-jasper/leaf](https://github.com/uncle-jasper/leaf) v1.7 · Maintained by [lgg](https://github.com/lgg).
+<img src="leaf-icon-192.png" width="88" height="88" alt="Leaf icon">
+
+<h1>Leaf</h1>
+
+**Just write.**
+
+A distraction-free Markdown and plain-text editor.<br>
+Offline-capable in your browser, on mobile, and on Windows.
+
+[![Open Leaf in your browser](https://img.shields.io/badge/OPEN%20WEB%20EDITOR-8b6e4e?style=for-the-badge&logo=googlechrome&logoColor=white)](https://lgg.github.io/leaf/editor.html)
+[![Windows preview downloads](https://img.shields.io/badge/WINDOWS%20PREVIEW-454545?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/lgg/leaf/releases)
+
+![Fork version v1.11.5-lgg.1](https://img.shields.io/badge/version-v1.11.5--lgg.1-8b6e4e)
+![Platform browser, PWA and Windows](https://img.shields.io/badge/platform-web%20%2B%20PWA%20%2B%20Windows-555)
+![Offline capable](https://img.shields.io/badge/offline-yes-3a6640)
+
+[Web & PWA](#web-editor-and-mobile-pwa) · [Settings](#settings-six-tabs-and-separate-typography) · [Desktop](#desktop-edition--windows-tauri-v2) · [Features](#editor-features-shared-across-browser-pwa-and-desktop) · [Changelog](CHANGELOG.md)
+
+</div>
+
+---
+
+Based on [uncle-jasper/leaf](https://github.com/uncle-jasper/leaf) v1.7 · Maintained by [lgg](https://github.com/lgg).
 
 Leaf is a focused, offline-capable Markdown and plain-text editor. It runs as a lightweight, single HTML file in a browser, installs as a PWA on phones, and has an **independent Tauri v2 desktop edition** that can edit real files on disk. No account, sync server, analytics or unnecessary background process.
-
-**[Open Leaf in your browser](https://lgg.github.io/leaf/editor.html)** · **[Desktop downloads and release notes](https://github.com/lgg/leaf/releases)** · [Source repository](https://github.com/lgg/leaf)
 
 > **Windows 10/11 x64 early-access release candidate:** Windows portable ZIP and user-scoped Setup EXE are published after successful automated Windows checks. Manual GUI acceptance is tracked separately; the downloads are unsigned prerelease builds.
 
