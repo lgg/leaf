@@ -1,0 +1,106 @@
+name: Leaf Linux x64 — Docker on Windows (candidate)
+on:
+  push:
+    branches: [ci/linux-docker-build]
+    paths: ['.github/workflows/desktop-linux-docker.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: leaf-linux-docker-candidate
+  cancel-in-progress: false
+
+jobs:
+  linux-docker:
+    if: github.repository == 'lgg/leaf' && (github.ref == 'refs/heads/ci/linux-docker-build' || github.ref == 'refs/heads/main')
+    runs-on: [self-hosted, leaf-runner-ci, Windows, X64]
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Verify Windows runner can access Linux Docker engine
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($value in @($env:GITHUB_WORKSPACE, $env:RUNNER_WORKSPACE, $env:RUNNER_TEMP, $env:USERPROFILE)) {
+            if ($value) { Write-Output "::add-mask::$value" }
+          }
+          if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw 'Docker CLI missing; no installation attempted' }
+          $os = docker info --format '{{.OSType}}' 2>$null
+          if ($LASTEXITCODE -ne 0 -or $os -ne 'linux') { throw 'Docker Linux engine unavailable; no installation or engine changes attempted' }
+          docker buildx version
+          if ($LASTEXITCODE -ne 0) { throw 'Docker Buildx unavailable; no installation attempted' }
+          Write-Host 'Docker Linux engine available'
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Build Linux packages in isolated Docker build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('leaf-linux-' + [Guid]::NewGuid().ToString('N'))
+          $context = Join-Path $root 'source'
+          $output = Join-Path $root 'packages'
+          New-Item -ItemType Directory -Path $context,$output | Out-Null
+          try {
+            $archive = Join-Path $root 'source.tar'
+            git archive --format=tar --output=$archive HEAD
+            if ($LASTEXITCODE -ne 0) { throw 'git archive failed' }
+            tar -xf $archive -C $context
+            if ($LASTEXITCODE -ne 0) { throw 'Source extraction failed' }
+            $dockerfile = @'
+          FROM rust:1-bookworm AS build
+          ENV DEBIAN_FRONTEND=noninteractive LEAF_DESKTOP_PLATFORM=linux APPIMAGE_EXTRACT_AND_RUN=1 CARGO_TERM_COLOR=never
+          RUN apt-get update && apt-get install -y --no-install-recommends nodejs git ca-certificates curl file pkg-config build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libgtk-3-dev patchelf xdg-utils desktop-file-utils squashfs-tools libfuse2 wget && rm -rf /var/lib/apt/lists/*
+          RUN cargo install tauri-cli --version '^2' --locked
+          WORKDIR /source
+          COPY . .
+          RUN node --test tests/leaf.test.cjs tests/desktop.test.cjs tests/distribution.test.cjs && node desktop/stage.cjs
+          RUN cargo test --manifest-path src-tauri/Cargo.toml
+          RUN cargo tauri build --ci --bundles deb,appimage --config src-tauri/tauri.linux.conf.json
+          RUN set -eu; mkdir /packages; \
+              deb="$(find src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' -type f)"; \
+              app="$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' -type f)"; \
+              test -f "$deb"; test -f "$app"; test -x "$app"; \
+              cp "$deb" /packages/Leaf-linux-x64.deb; cp "$app" /packages/Leaf-linux-x64.AppImage; \
+              dpkg-deb --info /packages/Leaf-linux-x64.deb; \
+              test "$(dpkg-deb -f /packages/Leaf-linux-x64.deb Architecture)" = amd64; \
+              file /packages/Leaf-linux-x64.AppImage | grep -q 'x86-64'; \
+              cd /packages; sha256sum Leaf-linux-x64.deb Leaf-linux-x64.AppImage > SHA256SUMS.linux.txt; sha256sum -c SHA256SUMS.linux.txt
+          FROM scratch AS packages
+          COPY --from=build /packages/ /
+          '@
+            $dockerfile | Set-Content -LiteralPath (Join-Path $context 'Dockerfile') -Encoding ascii
+            docker buildx build --platform linux/amd64 --progress plain --target packages --output "type=local,dest=$output" $context
+            if ($LASTEXITCODE -ne 0) { throw 'Linux Docker build failed' }
+            $assetNames = @('Leaf-linux-x64.deb','Leaf-linux-x64.AppImage','SHA256SUMS.linux.txt')
+            foreach ($asset in $assetNames) {
+              if (-not (Test-Path -LiteralPath (Join-Path $output $asset) -PathType Leaf)) { throw "Missing $asset" }
+            }
+            $manifest = Get-Content -LiteralPath (Join-Path $output 'SHA256SUMS.linux.txt')
+            foreach ($asset in $assetNames[0..1]) {
+              $hash = (Get-FileHash -LiteralPath (Join-Path $output $asset) -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($manifest -notcontains "$hash  $asset") { throw "Checksum mismatch: $asset" }
+            }
+            $dest = Join-Path $env:RUNNER_TEMP ("leaf-linux-release-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
+            if (Test-Path -LiteralPath $dest) { throw 'Unexpected existing output folder' }
+            New-Item -ItemType Directory -Path $dest | Out-Null
+            foreach ($asset in $assetNames) { Copy-Item -LiteralPath (Join-Path $output $asset) -Destination $dest }
+            "LEAF_LINUX_OUTPUT=$dest" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            Write-Host 'Linux x64 DEB and AppImage verified'
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+          }
+      - name: Upload verified candidate only
+        uses: actions/upload-artifact@v4
+        with:
+          name: leaf-linux-x64-release-candidate
+          path: ${{ env.LEAF_LINUX_OUTPUT }}/*
+          if-no-files-found: error
+          retention-days: 7
+      - name: Clean job output
+        if: always()
+        run: |
+          if ($env:LEAF_LINUX_OUTPUT) { Remove-Item -LiteralPath $env:LEAF_LINUX_OUTPUT -Recurse -Force -ErrorAction SilentlyContinue }
