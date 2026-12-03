@@ -1367,6 +1367,53 @@
   .about-dialog-checkbox { display:flex; align-items:center; justify-content:center; gap:8px; font-size:11px; color:var(--text); cursor:pointer; margin-bottom:18px; }
   .about-dialog-checkbox input { accent-color:var(--accent); cursor:pointer; }
 
+
+/* Document views: separate from Markdown preview. */
+#main.document-splits { align-items:stretch; }
+#main.document-splits #editor-scroll,#main.document-splits .document-split-pane {
+  display:flex; flex-direction:column; justify-content:stretch; align-items:stretch;
+  min-width:0; min-height:0; flex-basis:0; flex-shrink:1; padding:0;
+  overflow:hidden; background:var(--bg);
+}
+#main.document-splits #editor,#main.document-splits .document-split-text {
+  box-sizing:border-box; width:100%; max-width:none; min-width:0; min-height:0;
+  flex:1 1 0; padding:16px 12px 24px; margin:0; overflow:auto;
+  font-family:var(--editor-font); font-size:var(--font-size); font-weight:var(--editor-weight,400);
+  line-height:1.8; outline:none; resize:none; border:0; background:transparent;
+  color:var(--text); white-space:pre-wrap; word-break:break-word; caret-color:var(--accent);
+}
+.document-split-header { display:flex; align-items:center; flex:0 0 32px;
+  min-width:0; border-bottom:1px solid var(--border); background:var(--surface);
+  color:var(--muted); font:11px 'JetBrains Mono',monospace; }
+.document-split-header[hidden] { display:none !important; }
+.document-splits #editor-scroll .document-split-header { color:var(--text); box-shadow:inset 0 -2px var(--accent); }
+.document-split-title { flex:1; min-width:0; padding:8px 10px; white-space:nowrap; overflow:hidden;
+  text-overflow:ellipsis; cursor:grab; user-select:none; touch-action:none; }
+.document-split-close { flex:0 0 28px; border:0; background:transparent; color:inherit;
+  font:16px sans-serif; cursor:pointer; padding:4px; }
+.document-split-close:hover,.document-split-title:focus-visible { color:var(--accent); }
+.document-split-divider { flex:0 0 7px; cursor:col-resize; touch-action:none; position:relative; outline:none; }
+.document-split-divider::after { content:''; position:absolute; inset:0 3px; background:var(--border); }
+.document-split-divider:hover::after,.document-split-divider:focus-visible::after,
+.document-split-divider.resizing::after { background:var(--accent); }
+.document-split-target { box-shadow:inset 0 0 0 2px var(--accent); }
+.document-split-target[data-split-edge="left"] { box-shadow:inset 5px 0 var(--accent); }
+.document-split-target[data-split-edge="right"] { box-shadow:inset -5px 0 var(--accent); }
+.tab-name.document-split-draggable { cursor:grab; user-select:none; touch-action:none; }
+.tab-name.document-split-visible::after { content:' ▥'; color:var(--accent); }
+#document-split-menu { position:fixed; z-index:2000; display:flex; flex-direction:column;
+  min-width:210px; max-width:calc(100vw - 12px); max-height:calc(100vh - 12px); overflow:auto;
+  padding:4px; background:var(--surface); color:var(--text); border:1px solid var(--border);
+  border-radius:5px; box-shadow:0 8px 24px rgba(0,0,0,.25); }
+#document-split-menu button { text-align:left; color:inherit; background:transparent; padding:8px 10px;
+  border:0; border-radius:3px; cursor:pointer; font:12px 'JetBrains Mono',monospace; }
+#document-split-menu button:hover,#document-split-menu button:focus-visible { background:var(--border); }
+#document-split-menu button:disabled { opacity:.45; cursor:default; }
+#document-split-drag-label { position:fixed; pointer-events:none; z-index:2001; padding:5px 9px;
+  background:var(--surface); color:var(--text); border:1px solid var(--accent);
+  border-radius:4px; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  font:12px 'JetBrains Mono',monospace; }
+
 </style>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Inconsolata:wght@400;500&family=Share+Tech+Mono&family=Roboto+Mono:wght@400;500&family=Open+Sans:wght@400;500&display=swap" rel="stylesheet">
 </head>
@@ -1665,7 +1712,7 @@
         <div><h3>Leaf</h3><p>A Markdown Editor</p></div>
       </div>
       <div class="settings-about-metadata">
-        <span>Version</span><strong id="about-current-version">v1.11.5-lgg.1</strong>
+        <span>Version</span><strong id="about-current-version">v1.12.0-lgg.1</strong>
         <span>Edition</span><strong id="about-install-type">Web browser</strong>
       </div>
       <h4 class="settings-mini-heading settings-mini-divider">Repositories</h4>
@@ -1698,7 +1745,7 @@
     <p class="about-credit">Vibe coded by <a href="https://github.com/uncle-jasper" target="_blank" rel="noopener noreferrer">Dan</a> · <a href="https://github.com/uncle-jasper/leaf" target="_blank" rel="noopener noreferrer">original repository</a></p>
     <p class="about-credit">updated by <a href="https://github.com/lgg" target="_blank" rel="noopener noreferrer">lgg</a> · <a href="https://github.com/lgg/leaf" target="_blank" rel="noopener noreferrer">fork repository</a></p>
     <p class="about-copy">© 2026</p>
-    <p class="about-version" id="about-dialog-version">v1.11.5-lgg.1</p>
+    <p class="about-version" id="about-dialog-version">v1.12.0-lgg.1</p>
     <p class="about-dialog-edition" id="about-dialog-install-type">Web browser</p>
     <div class="about-dialog-links">
       <a href="https://github.com/lgg/leaf/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
@@ -1716,7 +1763,7 @@
 <script>
 const README_CONTENT = `# Leaf — distraction-free Markdown editor
 
-**Fork version: v1.11.5-lgg.1** · Based on [uncle-jasper/leaf](https://github.com/uncle-jasper/leaf) v1.7 · Maintained by [lgg](https://github.com/lgg).
+**Fork version: v1.12.0-lgg.1** · Based on [uncle-jasper/leaf](https://github.com/uncle-jasper/leaf) v1.7 · Maintained by [lgg](https://github.com/lgg).
 
 Leaf is a focused, offline-capable Markdown and plain-text editor. It runs as a lightweight, single HTML file in a browser, installs as a PWA on phones, and has an **independent Tauri v2 desktop edition** that can edit real files on disk. No account, sync server, analytics or unnecessary background process.
 
@@ -1786,6 +1833,7 @@ Builds can download normal Cargo dependency crates during compilation; the workf
 - Independent persistent focus-mode setting for auto-hiding the whole top bar, with top-edge hover reveal.
 - Five independently toggleable status counters and optional empty-page hint.
 - Multiple document tabs with **independent filename, tab label and window title**.
+- **Document split view:** up to four horizontal text views. Right-click a title to open, move or remove views; drag titles between panes, drag dividers to resize (arrow keys also work). Removing a view keeps its tab open. Click a pane to edit its document; Markdown preview remains separate. Compact/mobile layouts temporarily show only the active document.
 - Debounced autosave of browser drafts (350 ms / maximum 2 s while typing), local recovery copies and protection against simultaneous browser workspaces.
 - Export active Markdown/text documents or a ZIP of all editable tabs.
 - Keyboard shortcuts, settings persistence, focus / Just Write modes.
@@ -2072,6 +2120,7 @@ function setMode(mode) {
     setTimeout(() => applyScrollPct(preview, globalScrollPct), 30);
   }
   updateMobileModeButton();
+  renderDocumentSplits();
 }
 
 document.getElementById('mode-select').addEventListener('change', function() {
@@ -3410,7 +3459,306 @@ let nextTabId   = 2;
 
 function getActiveTab() { return tabs.find(t => t.id === activeTabId); }
 
+// ── Document split layout (independent of Markdown preview) ────────
+const MAX_DOCUMENT_SPLITS = 4;
+function reconcileDocumentSplits(ids, liveIds, active, previous) {
+  const clean = [...new Set(ids)].filter(id => liveIds.includes(id)).slice(0, MAX_DOCUMENT_SPLITS);
+  if (!liveIds.includes(active)) return [];
+  if (!clean.length) return [active];
+  if (!clean.includes(active)) {
+    const index = clean.indexOf(previous);
+    clean[index < 0 ? clean.length - 1 : index] = active;
+  }
+  return clean;
+}
+function placeDocumentSplit(ids, source, target, edge) {
+  const next=ids.slice(), from=next.indexOf(source), to=next.indexOf(target);
+  if(to<0 || source===target)return next;
+  if(from>=0)[next[from],next[to]]=[next[to],next[from]];
+  else if(edge&&next.length<MAX_DOCUMENT_SPLITS)next.splice(to+(edge==='right'?1:0),0,source);
+  else if(next.length===1)next.push(source);
+  else next[to]=source; // Displaced documents remain open as ordinary tabs.
+  return next;
+}
+function resizeDocumentSplitWeights(weights,index,delta,min) {
+  const next=weights.slice();
+  if(index<0||index>=next.length-1)return next;
+  const total=next[index]+next[index+1],floor=Math.min(min,total/2);
+  next[index]=Math.max(floor,Math.min(total-floor,next[index]+delta));
+  next[index+1]=total-next[index];
+  return next;
+}
+// ── Document split controller ──────────────────────────────────────
+let documentSplitIds=[],documentSplitWeights=[],documentSplitLastActive=null;
+const documentSplitPositions=new Map(),documentSplitMirrors=new Map();
+let documentSplitDividers=[],documentSplitHeader=null,documentSplitMenu=null,documentSplitDrag=null,documentSplitSuppressClick=0;
+const documentSplitMain=document.getElementById('main'),documentSplitScroll=document.getElementById('editor-scroll');
+function splitLayoutAvailable(){return !isLeafMobile()&&!justWriteActive;}
+function documentSplitsVisible(){return splitLayoutAvailable()&&currentMode==='write'&&documentSplitIds.length>1;}
+function captureDocumentSplitPosition(node){
+  return {start:node.selectionStart,end:node.selectionEnd,direction:node.selectionDirection,scroll:node.scrollTop,left:node.scrollLeft};
+}
+function restoreDocumentSplitPosition(node,position){
+  if(!position)return;
+  node.setSelectionRange(position.start,position.end,position.direction||'none');
+  node.scrollTop=position.scroll;node.scrollLeft=position.left;
+}
+function rememberDocumentSplitPosition(){
+  if(getActiveTab())documentSplitPositions.set(activeTabId,captureDocumentSplitPosition(editor));
+}
+function resetDocumentSplitWeights(){documentSplitWeights=documentSplitIds.map(()=>1);}
+function reconcileDocumentSplitLayout(){
+  const oldLength=documentSplitIds.length;
+  documentSplitIds=reconcileDocumentSplits(documentSplitIds,tabs.map(t=>t.id),activeTabId,documentSplitLastActive);
+  documentSplitLastActive=activeTabId;
+  if(oldLength!==documentSplitIds.length||documentSplitWeights.length!==documentSplitIds.length)resetDocumentSplitWeights();
+  for(const id of documentSplitPositions.keys())if(!tabs.some(t=>t.id===id))documentSplitPositions.delete(id);
+}
+function updateDocumentSplitWidths(){
+  documentSplitIds.forEach((id,index)=>{
+    const pane=id===activeTabId?documentSplitScroll:documentSplitMirrors.get(id)?.pane;
+    if(pane){pane.style.order=String(index*2);pane.style.flexGrow=String(documentSplitWeights[index]);}
+  });
+  documentSplitDividers.forEach((divider,index)=>{
+    divider.style.order=String(index*2+1);
+    divider.setAttribute('aria-valuenow',String(Math.round(documentSplitWeights[index]/(documentSplitWeights[index]+documentSplitWeights[index+1])*100)));
+  });
+}
+function makeDocumentSplitDivider(index){
+  const divider=document.createElement('div');
+  divider.className='document-split-divider';divider.tabIndex=0;
+  divider.setAttribute('role','separator');divider.setAttribute('aria-label','Resize adjacent document views');
+  divider.setAttribute('aria-orientation','vertical');divider.setAttribute('aria-valuemin','0');divider.setAttribute('aria-valuemax','100');
+  divider.addEventListener('keydown',event=>{
+    if(!['ArrowLeft','ArrowRight'].includes(event.key))return;
+    event.preventDefault();
+    documentSplitWeights=resizeDocumentSplitWeights(documentSplitWeights,index,event.key==='ArrowLeft'?-.08:.08,.2);
+    updateDocumentSplitWidths();
+  });
+  divider.addEventListener('pointerdown',event=>{
+    if(event.button!==0||!event.isPrimary)return;
+    event.preventDefault();
+    const id=event.pointerId,initialX=event.clientX,original=documentSplitWeights.slice();
+    const width=documentSplitMain.clientWidth-7*(documentSplitIds.length-1);
+    const scale=original.reduce((a,b)=>a+b,0)/Math.max(1,width);
+    divider.setPointerCapture(id);divider.classList.add('resizing');
+    const move=e=>{
+      if(e.pointerId!==id)return;
+      documentSplitWeights=resizeDocumentSplitWeights(original,index,(e.clientX-initialX)*scale,Math.min(.4,100*scale));
+      updateDocumentSplitWidths();
+    };
+    const stop=e=>{
+      if(e.pointerId!==id)return;
+      divider.classList.remove('resizing');
+      divider.removeEventListener('pointermove',move);
+      for(const type of ['pointerup','pointercancel','lostpointercapture'])divider.removeEventListener(type,stop);
+    };
+    divider.addEventListener('pointermove',move);
+    for(const type of ['pointerup','pointercancel','lostpointercapture'])divider.addEventListener(type,stop);
+  });
+  return divider;
+}
+function makeDocumentSplitHeader(){
+  const header=document.createElement('div');header.className='document-split-header';
+  const title=document.createElement('span');title.className='document-split-title';title.tabIndex=0;
+  title.setAttribute('role','button');title.setAttribute('aria-haspopup','menu');
+  const close=document.createElement('button');close.type='button';close.className='document-split-close';close.textContent='×';
+  close.title='Remove view (keep document tab open)';close.setAttribute('aria-label',close.title);
+  close.addEventListener('click',()=>removeDocumentSplit(Number(header.dataset.id)));
+  bindDocumentSplitTitle(title,()=>Number(header.dataset.id));
+  title.addEventListener('click',()=>{if(Date.now()>=documentSplitSuppressClick)switchTab(Number(header.dataset.id));});
+  header.append(title,close);return header;
+}
+function updateDocumentSplitHeader(header,tab,dirty){
+  header.dataset.id=String(tab.id);
+  const title=header.firstElementChild;
+  title.textContent=(tab.label||tab.name)+(dirty?' •':'');
+  title.title=tab.name+' — drag to move; right-click for split options';
+}
+function activateDocumentSplitMirror(id,node){
+  if(!tabs.some(t=>t.id===id)||id===activeTabId)return;
+  documentSplitPositions.set(id,captureDocumentSplitPosition(node));switchTab(id);
+}
+function makeDocumentSplitMirror(id){
+  const pane=document.createElement('section');pane.className='document-split-pane';pane.dataset.documentSplitTarget=String(id);
+  const header=makeDocumentSplitHeader(),node=document.createElement('textarea');node.className='document-split-text';
+  // Keep the canonical editor as the sole owner of editing, native IPC and save listeners.
+  // Activating a visible document transfers its selection and scrolling before editing.
+  node.readOnly=true;node.spellcheck=false;
+  let pointerSelecting=false;
+  node.addEventListener('pointerdown',()=>{pointerSelecting=true;});
+  node.addEventListener('pointercancel',()=>{pointerSelecting=false;});
+  node.addEventListener('blur',()=>{pointerSelecting=false;});
+  node.addEventListener('focus',()=>{if(!pointerSelecting)activateDocumentSplitMirror(id,node);});
+  node.addEventListener('click',()=>{pointerSelecting=false;activateDocumentSplitMirror(id,node);});
+  node.addEventListener('keydown',event=>{if(event.key!=='Tab'&&event.key!=='Escape')activateDocumentSplitMirror(id,node);});
+  node.addEventListener('scroll',()=>{if(id!==activeTabId&&node.isConnected)documentSplitPositions.set(id,captureDocumentSplitPosition(node));},{passive:true});
+  pane.append(header,node);return {pane,header,node};
+}
+function renderDocumentSplits(){
+  reconcileDocumentSplitLayout();
+  const visible=documentSplitsVisible();
+  documentSplitMain.classList.toggle('document-splits',visible);
+  for(const name of document.querySelectorAll('#tab-list .tab-name')){
+    name.classList.toggle('document-split-draggable',splitLayoutAvailable());
+    name.classList.toggle('document-split-visible',visible&&documentSplitIds.includes(Number(name.parentElement.dataset.id)));
+  }
+  documentSplitScroll.dataset.documentSplitTarget=String(activeTabId);
+  if(!documentSplitHeader){documentSplitHeader=makeDocumentSplitHeader();documentSplitScroll.insertBefore(documentSplitHeader,editor);}
+  documentSplitHeader.hidden=!visible;
+  if(visible&&getActiveTab())updateDocumentSplitHeader(documentSplitHeader,getActiveTab(),isDirty);
+  for(const [id,mirror] of documentSplitMirrors){
+    if(!visible||id===activeTabId||!documentSplitIds.includes(id)){mirror.pane.remove();documentSplitMirrors.delete(id);}
+  }
+  if(!visible){
+    documentSplitScroll.style.order='';documentSplitScroll.style.flexGrow='';
+    documentSplitDividers.forEach(d=>d.remove());documentSplitDividers=[];return;
+  }
+  for(const id of documentSplitIds){
+    if(id===activeTabId)continue;
+    const tab=tabs.find(t=>t.id===id);
+    let mirror=documentSplitMirrors.get(id);
+    if(!mirror){
+      mirror=makeDocumentSplitMirror(id);documentSplitMirrors.set(id,mirror);
+      documentSplitMain.appendChild(mirror.pane);
+      mirror.node.value=tab.content;restoreDocumentSplitPosition(mirror.node,documentSplitPositions.get(id));
+    }else if(mirror.node.value!==tab.content){
+      mirror.node.value=tab.content;restoreDocumentSplitPosition(mirror.node,documentSplitPositions.get(id));
+    }
+    updateDocumentSplitHeader(mirror.header,tab,tab.dirty);
+    mirror.node.setAttribute('aria-label','Activate '+tab.name+' for editing');
+  }
+  if(documentSplitDividers.length!==documentSplitIds.length-1){
+    documentSplitDividers.forEach(d=>d.remove());
+    documentSplitDividers=documentSplitIds.slice(1).map((_,i)=>makeDocumentSplitDivider(i));
+    documentSplitDividers.forEach(d=>documentSplitMain.appendChild(d));
+  }
+  updateDocumentSplitWidths();
+}
+function openDocumentSplit(id){
+  if(!splitLayoutAvailable()||!tabs.some(t=>t.id===id))return;
+  reconcileDocumentSplitLayout();
+  if(!documentSplitIds.includes(id)){
+    if(documentSplitIds.length>=MAX_DOCUMENT_SPLITS)return;
+    documentSplitIds.push(id);resetDocumentSplitWeights();
+  }
+  if(currentMode!=='write')setMode('write');
+  switchTab(id);
+}
+function newDocumentSplit(){
+  if(!splitLayoutAvailable()||documentSplitIds.length>=MAX_DOCUMENT_SPLITS)return;
+  const tab={id:nextTabId++,name:'untitled.txt',content:'',handle:null,dirty:false};
+  tabs.push(tab);openDocumentSplit(tab.id);
+}
+function removeDocumentSplit(id){
+  if(documentSplitIds.length<2||!documentSplitIds.includes(id))return;
+  const index=documentSplitIds.indexOf(id);
+  documentSplitIds=documentSplitIds.filter(t=>t!==id);resetDocumentSplitWeights();
+  if(id===activeTabId)switchTab(documentSplitIds[Math.min(index,documentSplitIds.length-1)]);
+  else{renderTabs();editor.focus();}
+}
+function exitDocumentSplits(){documentSplitIds=[activeTabId];resetDocumentSplitWeights();renderTabs();editor.focus();}
+function moveDocumentSplit(id,target,edge){
+  if(!splitLayoutAvailable()||!tabs.some(t=>t.id===id))return;
+  reconcileDocumentSplitLayout();
+  const next=placeDocumentSplit(documentSplitIds,id,target,edge);
+  const changed=next.length!==documentSplitIds.length;documentSplitIds=next;
+  if(changed)resetDocumentSplitWeights();
+  // Switch before rendering: the old active tab may no longer be in the layout.
+  switchTab(id);
+  if(currentMode!=='write')setMode('write');
+}
+function closeDocumentSplitMenu(){if(documentSplitMenu)documentSplitMenu.remove();documentSplitMenu=null;}
+function showDocumentSplitMenu(id,x,y,anchor){
+  if(!splitLayoutAvailable())return;
+  reconcileDocumentSplitLayout();closeDocumentSplitMenu();
+  const menu=document.createElement('div');menu.id='document-split-menu';menu.setAttribute('role','menu');documentSplitMenu=menu;
+  function item(label,action,disabled=false){
+    const button=document.createElement('button');button.type='button';button.textContent=label;button.disabled=disabled;
+    button.setAttribute('role','menuitem');button.addEventListener('click',()=>{closeDocumentSplitMenu();action();});menu.appendChild(button);
+  }
+  const visible=documentSplitIds.includes(id);
+  if(!visible)item('Open in split view',()=>openDocumentSplit(id),documentSplitIds.length>=MAX_DOCUMENT_SPLITS);
+  if(visible&&documentSplitIds.length===1)
+    for(const tab of tabs.filter(t=>t.id!==id))item('Split with '+(tab.label||tab.name),()=>openDocumentSplit(tab.id));
+  item('New document in split view',newDocumentSplit,documentSplitIds.length>=MAX_DOCUMENT_SPLITS);
+  if(documentSplitIds.length>1){
+    documentSplitIds.forEach((target,i)=>{if(target!==id)item('Move to view '+(i+1),()=>moveDocumentSplit(id,target,null));});
+    if(visible)item('Remove from split view',()=>removeDocumentSplit(id));
+    item('Exit split view',exitDocumentSplits);
+  }
+  document.body.appendChild(menu);
+  const rect=menu.getBoundingClientRect();
+  menu.style.left=Math.max(6,Math.min(x,innerWidth-rect.width-6))+'px';menu.style.top=Math.max(6,Math.min(y,innerHeight-rect.height-6))+'px';
+  const enabled=()=>Array.from(menu.querySelectorAll('button:not(:disabled)'));
+  menu.addEventListener('keydown',event=>{
+    if(event.key==='Escape'||event.key==='Tab'){event.preventDefault();closeDocumentSplitMenu();if(anchor?.isConnected)anchor.focus();return;}
+    const buttons=enabled();if(!buttons.length)return;
+    const index=buttons.indexOf(document.activeElement);
+    if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){
+      event.preventDefault();buttons[event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length].focus();
+    }
+  });
+  enabled()[0]?.focus();
+}
+function clearDocumentSplitDropTarget(){
+  documentSplitMain.querySelectorAll('.document-split-target').forEach(node=>{node.classList.remove('document-split-target');delete node.dataset.splitEdge;});
+}
+function documentSplitDropTarget(x,y,source){
+  const pane=document.elementFromPoint(x,y)?.closest('[data-document-split-target]');
+  if(!pane||!documentSplitMain.contains(pane))return null;
+  const target=Number(pane.dataset.documentSplitTarget);
+  if(target===source||!documentSplitIds.includes(target))return null;
+  const rect=pane.getBoundingClientRect();let edge=null;
+  if(!documentSplitIds.includes(source)&&documentSplitIds.length<MAX_DOCUMENT_SPLITS){
+    if(x-rect.left<rect.width*.24)edge='left';
+    else if(rect.right-x<rect.width*.24)edge='right';
+  }
+  return {pane,target,edge};
+}
+function stopDocumentSplitDrag(event,cancel=false){
+  const drag=documentSplitDrag;
+  if(!drag||event.pointerId!==drag.pointer)return;
+  documentSplitDrag=null;if(!drag.started)return;
+  drag.ghost?.remove();clearDocumentSplitDropTarget();documentSplitSuppressClick=Date.now()+250;
+  if(!cancel){const drop=documentSplitDropTarget(event.clientX,event.clientY,drag.id);if(drop)moveDocumentSplit(drag.id,drop.target,drop.edge);}
+}
+function bindDocumentSplitTitle(node,getId){
+  node.addEventListener('contextmenu',event=>{
+    if(!splitLayoutAvailable())return;
+    event.preventDefault();event.stopPropagation();showDocumentSplitMenu(getId(),event.clientX,event.clientY,node);
+  });
+  node.addEventListener('keydown',event=>{
+    if(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')){
+      if(!splitLayoutAvailable())return;event.preventDefault();event.stopPropagation();
+      const rect=node.getBoundingClientRect();showDocumentSplitMenu(getId(),rect.left,rect.bottom,node);
+    }else if(event.key==='Enter'||event.key===' '){event.preventDefault();switchTab(getId());}
+  });
+  node.addEventListener('pointerdown',event=>{
+    if(event.button!==0||!event.isPrimary||!splitLayoutAvailable()||currentMode!=='write')return;
+    closeDocumentSplitMenu();documentSplitDrag={id:getId(),pointer:event.pointerId,x:event.clientX,y:event.clientY,started:false,ghost:null};
+  });
+}
+window.addEventListener('pointermove',event=>{
+  const drag=documentSplitDrag;if(!drag||drag.pointer!==event.pointerId)return;
+  if(!drag.started&&Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<6)return;
+  if(!drag.started){
+    drag.started=true;const ghost=document.createElement('div');ghost.id='document-split-drag-label';
+    const tab=tabs.find(t=>t.id===drag.id);ghost.textContent=tab?.label||tab?.name||'Document';document.body.appendChild(ghost);drag.ghost=ghost;
+  }
+  event.preventDefault();drag.ghost.style.left=(event.clientX+12)+'px';drag.ghost.style.top=(event.clientY+12)+'px';
+  clearDocumentSplitDropTarget();const drop=documentSplitDropTarget(event.clientX,event.clientY,drag.id);
+  if(drop){drop.pane.classList.add('document-split-target');if(drop.edge)drop.pane.dataset.splitEdge=drop.edge;}
+},{passive:false});
+window.addEventListener('pointerup',event=>stopDocumentSplitDrag(event));
+window.addEventListener('pointercancel',event=>stopDocumentSplitDrag(event,true));
+window.addEventListener('blur',()=>{closeDocumentSplitMenu();if(documentSplitDrag)stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);});
+document.addEventListener('pointerdown',event=>{if(documentSplitMenu&&!documentSplitMenu.contains(event.target))closeDocumentSplitMenu();},true);
+window.addEventListener('resize',()=>{closeDocumentSplitMenu();renderDocumentSplits();});
+
+
 function renderTabs() {
+  renderDocumentSplits();
   const list = document.getElementById('tab-list');
   list.innerHTML = '';
   tabs.forEach(tab => {
@@ -3422,6 +3770,12 @@ function renderTabs() {
     name.className   = 'tab-name' + (justWriteActive && tab.id === justWriteTabId ? ' just-write-tab' : '');
     name.textContent = tab.label || tab.name;
     name.title       = tab.label || tab.name;
+    name.tabIndex=0;
+    name.setAttribute('role','button');
+    name.setAttribute('aria-haspopup','menu');
+    name.classList.toggle('document-split-draggable',splitLayoutAvailable());
+    name.classList.toggle('document-split-visible',documentSplitsVisible()&&documentSplitIds.includes(tab.id));
+    bindDocumentSplitTitle(name,()=>tab.id);
     name.addEventListener('dblclick', event => {
       event.stopPropagation();
       const proposed = prompt('Label for this Leaf tab (leave empty to use filename):', tab.label || tab.name);
@@ -3439,7 +3793,7 @@ function renderTabs() {
 
     el.appendChild(name);
     el.appendChild(close);
-    el.addEventListener('click', () => switchTab(tab.id));
+    el.addEventListener('click',()=>{if(Date.now()>=documentSplitSuppressClick)switchTab(tab.id);});
     list.appendChild(el);
   });
   syncDocumentTitles();
@@ -3485,6 +3839,7 @@ for (const [id, property] of [['settings-tab-label','label'],['settings-browser-
 function saveActiveTabState() {
   const tab = getActiveTab();
   if (!tab) return;
+  rememberDocumentSplitPosition();
   tab.content = editor.value;
   tab.name    = document.getElementById('filename-input').value || 'untitled.txt';
   tab.handle  = fileHandle;
@@ -3492,6 +3847,8 @@ function saveActiveTabState() {
 }
 
 function switchTab(id) {
+  if(!tabs.some(tab=>tab.id===id))return;
+  if(id===activeTabId){renderTabs();editor.focus();return;}
   saveActiveTabState();
   activeTabId = id;
   const tab   = getActiveTab();
@@ -3508,6 +3865,9 @@ function switchTab(id) {
   renderTabs();
   scheduleWorkspaceSave();
   editor.focus();
+  restoreDocumentSplitPosition(editor,documentSplitPositions.get(id));
+  updateCursor();
+  updateSelection();
 }
 
 function newTab() {
@@ -3564,7 +3924,7 @@ async function closeTab(id) {
 
   // If we closed the active tab, switch to the last one
   if (activeTabId === id) {
-    activeTabId = tabs[tabs.length - 1].id;
+    activeTabId = documentSplitIds.find(candidate=>tabs.some(tab=>tab.id===candidate)) ?? tabs[tabs.length - 1].id;
     const newActive = getActiveTab();
     editor.value = newActive.content;
     document.getElementById('filename-input').value = newActive.name;
@@ -3574,6 +3934,7 @@ async function closeTab(id) {
     const seedWords = newActive.content.trim() === '' ? 0 : newActive.content.trim().split(/\s+/).length;
     seedMilestones(seedWords);
     editor.readOnly = newActive.readonly === true;
+    restoreDocumentSplitPosition(editor,documentSplitPositions.get(activeTabId));
     updateStats();
     if (currentMode !== 'write') renderPreview();
   }

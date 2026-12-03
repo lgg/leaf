@@ -607,14 +607,14 @@ test('valid custom HEX input saves the choice; invalid input does not', () => {
 
 test('GitHub Pages service worker prefers fresh HTML and keeps an offline fallback', () => {
   const sw=fs.readFileSync(path.join(__dirname,'..','sw.js'),'utf8');
-  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v18'"));
+  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v19'"));
   assert.ok(sw.includes("request.mode === 'navigate'"));
   assert.ok(sw.includes("fetch(request).then(response"));
   assert.ok(sw.includes("caches.match('./editor.html')"));
 });
 
 test('fork version matches README, changelog and visible About version', () => {
-  const version='1.11.5-lgg.1';
+  const version='1.12.0-lgg.1';
   const readme=fs.readFileSync(path.join(__dirname,'..','README.md'),'utf8').replace(/\r\n/g, '\n');
   const changelog=fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8');
   assert.ok(html.includes('id="about-current-version">v'+version+'</strong>'));
@@ -1178,4 +1178,106 @@ test('Markdown preview escapes raw HTML and blocks unsafe target schemes', () =>
   const quoted = parseMarkdown('[click](https://example.com/" onclick="bad)');
   assert.ok(quoted.includes('&quot;'));
   assert.ok(!quoted.includes('" onclick="'));
+});
+
+test('document split layout is bounded, unique, and preserves tabs when moving or resizing', () => {
+  const source=between('const MAX_DOCUMENT_SPLITS = 4;', '// ── Document split controller');
+  const {reconcileDocumentSplits,placeDocumentSplit,resizeDocumentSplitWeights}=
+    new Function(source+';return {reconcileDocumentSplits,placeDocumentSplit,resizeDocumentSplitWeights};')();
+  assert.deepEqual(reconcileDocumentSplits([], [1,2], 1, null),[1]);
+  assert.deepEqual(reconcileDocumentSplits([1,1,2,3,4,5], [1,2,3,4,5], 4, 1),[1,2,3,4]);
+  assert.deepEqual(reconcileDocumentSplits([1,2,3], [1,3,4], 4, 3),[1,4]);
+  assert.deepEqual(reconcileDocumentSplits([1,2,3], [1,2,3,4], 4, 2),[1,4,3]);
+  assert.deepEqual(placeDocumentSplit([1],2,1,null),[1,2]);
+  assert.deepEqual(placeDocumentSplit([1,2],3,1,'left'),[3,1,2]);
+  assert.deepEqual(placeDocumentSplit([1,2,3],4,2,'right'),[1,2,4,3]);
+  assert.deepEqual(placeDocumentSplit([1,2,3,4],5,2,'right'),[1,5,3,4]);
+  assert.deepEqual(placeDocumentSplit([1,2,3],3,1,null),[3,2,1]);
+  assert.deepEqual(placeDocumentSplit([1,2,3],4,2,null),[1,4,3]);
+  assert.deepEqual(placeDocumentSplit([1,2],1,1,null),[1,2]);
+  assert.deepEqual(resizeDocumentSplitWeights([1,1,1],0,.5,.2),[1.5,.5,1]);
+  assert.deepEqual(resizeDocumentSplitWeights([1,1,1],1,-5,.25),[1,.25,1.75]);
+  assert.deepEqual(resizeDocumentSplitWeights([1,1],0,5,.25),[1.75,.25]);
+});
+test('document splits retain canonical editor and expose resize and tab actions', () => {
+  assert.match(js,/function renderDocumentSplits\(\)/);
+  assert.match(js,/node\.readOnly=true/);
+  assert.match(js,/activateDocumentSplitMirror/);
+  assert.match(js,/Remove from split view/);
+  assert.match(js,/Exit split view/);
+  assert.match(js,/setPointerCapture\(id\)/);
+  assert.match(js,/rememberDocumentSplitPosition\(\);\s*tab\.content = editor\.value/);
+  assert.match(html,/\.document-split-divider/);
+});
+
+test('split controller activates the real editor, preserves drafts and cursor, and never closes a tab when removing a view', () => {
+  const controller=between('const MAX_DOCUMENT_SPLITS = 4;', 'function renderTabs() {');
+  const saveAndSwitch=between('function saveActiveTabState() {','function newTab() {');
+  class Node {
+    constructor(){
+      this.children=[]; this.dataset={}; this.style={}; this.events={}; this.classes=new Set();
+      this.classList={toggle:(name,on)=>on?this.classes.add(name):this.classes.delete(name),
+        add:name=>this.classes.add(name),remove:name=>this.classes.delete(name)};
+      this.value='';this.selectionStart=0;this.selectionEnd=0;this.selectionDirection='none';
+      this.scrollTop=0;this.scrollLeft=0;this.isConnected=true;
+    }
+    get firstElementChild(){return this.children[0];}
+    appendChild(n){this.children.push(n);n.parentElement=this;return n;}
+    append(...nodes){nodes.forEach(n=>this.appendChild(n));}
+    insertBefore(n,before){this.children.splice(this.children.indexOf(before),0,n);n.parentElement=this;}
+    remove(){this.isConnected=false;if(this.parentElement)this.parentElement.children=this.parentElement.children.filter(n=>n!==this);}
+    setAttribute(){}
+    addEventListener(type,cb){(this.events[type]??=[]).push(cb);}
+    emit(type,event={}){for(const cb of this.events[type]||[])cb(event);}
+    setSelectionRange(start,end,direction){this.selectionStart=start;this.selectionEnd=end;this.selectionDirection=direction;}
+    focus(){}
+  }
+  const main=new Node(),scroll=new Node(),editor=new Node(),filename=new Node();
+  main.appendChild(scroll);scroll.appendChild(editor);
+  const document={getElementById:id=>({main,'editor-scroll':scroll,'filename-input':filename}[id]),
+    createElement:()=>new Node(),querySelectorAll:()=>[],addEventListener(){}};
+  const window={addEventListener(){}};
+  const documents=Array.from({length:5},(_,i)=>({id:i+1,name:'file'+(i+1)+'.md',content:'content '+(i+1),dirty:false,handle:null}));
+  editor.value=documents[0].content;filename.value=documents[0].name;
+  const harness=new Function('document','window','editor','tabs',
+    "let activeTabId=1,nextTabId=6,currentMode='write',justWriteActive=false,isDirty=false,fileHandle=null,lastSavedContent='';"+
+    "function getActiveTab(){return tabs.find(t=>t.id===activeTabId)} function isLeafMobile(){return false}"+
+    "function seedMilestones(){} function updateStats(){} function renderPreview(){} function scheduleWorkspaceSave(){}"+
+    "function updateCursor(){} function updateSelection(){} function renderTabs(){renderDocumentSplits()}"+
+    "function setMode(mode){currentMode=mode;renderDocumentSplits()}"+
+    controller+saveAndSwitch+
+    ";return {openDocumentSplit,removeDocumentSplit,exitDocumentSplits,moveDocumentSplit,switchTab,setMode,renderDocumentSplits,"+
+    "state:()=>({ids:documentSplitIds.slice(),active:activeTabId,mirrors:documentSplitMirrors,weights:documentSplitWeights.slice()}),"+
+    "dirty:()=>{isDirty=true}};")(document,window,editor,documents);
+  harness.renderDocumentSplits();
+  for(const id of [2,3,4,5])harness.openDocumentSplit(id);
+  assert.deepEqual(harness.state().ids,[1,2,3,4]);
+  assert.equal(harness.state().active,4);
+  assert.equal(harness.state().mirrors.size,3);
+  editor.value='unsaved fourth';harness.dirty();editor.setSelectionRange(3,5,'forward');editor.scrollTop=23;
+  const first=harness.state().mirrors.get(1).node;
+  first.setSelectionRange(1,3,'forward');first.scrollTop=17;first.emit('pointerdown');first.emit('click');
+  assert.equal(harness.state().active,1);
+  assert.equal(editor.value,'content 1');
+  assert.equal(editor.selectionStart,1);
+  assert.equal(editor.scrollTop,17);
+  assert.equal(documents[3].content,'unsaved fourth');
+  assert.equal(documents[3].dirty,true);
+  harness.switchTab(4);
+  assert.equal(editor.value,'unsaved fourth');
+  assert.equal(editor.selectionStart,3);
+  assert.equal(editor.scrollTop,23);
+  harness.moveDocumentSplit(4,1,null);
+  assert.deepEqual(harness.state().ids,[4,2,3,1]);
+  harness.removeDocumentSplit(4);
+  assert.equal(documents.length,5);
+  assert.deepEqual(harness.state().ids,[2,3,1]);
+  harness.setMode('preview');
+  assert.equal(harness.state().mirrors.size,0);
+  harness.setMode('write');
+  assert.equal(harness.state().mirrors.size,2);
+  harness.exitDocumentSplits();
+  assert.equal(harness.state().mirrors.size,0);
+  assert.equal(documents[3].content,'unsaved fourth');
+  assert.equal(documents.length,5);
 });

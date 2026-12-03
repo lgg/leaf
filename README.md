@@ -12,7 +12,7 @@ Offline-capable in your browser, on mobile, and on Windows.
 [![Open Leaf in your browser](https://img.shields.io/badge/OPEN%20WEB%20EDITOR-8b6e4e?style=for-the-badge&logo=googlechrome&logoColor=white)](https://lgg.github.io/leaf/editor.html)
 [![Windows preview downloads](https://img.shields.io/badge/WINDOWS%20PREVIEW-454545?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/lgg/leaf/releases)
 
-![Fork version v1.11.5-lgg.1](https://img.shields.io/badge/version-v1.11.5--lgg.1-8b6e4e)
+![Fork version v1.12.0-lgg.1](https://img.shields.io/badge/version-v1.12.0--lgg.1-8b6e4e)
 ![Platform browser, PWA and Windows](https://img.shields.io/badge/platform-web%20%2B%20PWA%20%2B%20Windows-555)
 ![Offline capable](https://img.shields.io/badge/offline-yes-3a6640)
 
@@ -90,6 +90,7 @@ Builds can download normal Cargo dependency crates during compilation; the workf
 - Independent persistent focus-mode setting for auto-hiding the whole top bar, with top-edge hover reveal.
 - Five independently toggleable status counters and optional empty-page hint.
 - Multiple document tabs with **independent filename, tab label and window title**.
+- **Document split view:** up to four horizontal text views. Right-click a title to open, move or remove views; drag titles between panes, drag dividers to resize (arrow keys also work). Removing a view keeps its tab open. Click a pane to edit its document; Markdown preview remains separate. Compact/mobile layouts temporarily show only the active document.
 - Debounced autosave of browser drafts (350 ms / maximum 2 s while typing), local recovery copies and protection against simultaneous browser workspaces.
 - Export active Markdown/text documents or a ZIP of all editable tabs.
 - Keyboard shortcuts, settings persistence, focus / Just Write modes.

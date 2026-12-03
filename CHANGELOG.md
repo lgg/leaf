@@ -1,5 +1,11 @@
 # Leaf — fork changelog
 
+## v1.12.0-lgg.1 — 2026-12-03 (Document split views)
+
+- Open up to four text documents side by side, resize neighboring views and drag tab/pane titles to add, move or swap documents.
+- Right-click a title to open a split, move a document, close a view without closing its tab, or exit split mode. Keyboard-accessible menus and separators are included.
+- Preserve the existing active-editor save, recovery and desktop integration paths. Markdown preview and compact/mobile layouts temporarily show a single document.
+
 ## v1.11.5-lgg.1 — 2026-11-23 (Packaging integrity and recovery protection)
 
 - Verify Linux/macOS package integrity, offline build prerequisites, and producer SHA-256 manifests before release publication.
