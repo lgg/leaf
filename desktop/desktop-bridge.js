@@ -126,7 +126,7 @@
   // A second OS Open must refresh a clean tab after an external disk edit.
   // Dirty documents always win: never clobber the user's unsaved changes.
   function refreshCleanTabFromDisk(tab, doc) {
-    if (tab.dirty || tab.nativeRev === doc.revision) return false;
+    if (tab.dirty || tab.nativeSavePending || tab.nativeRev === doc.revision) return false;
     tab.content = doc.content;
     tab.name = doc.name;
     tab.nativeRev = doc.revision;
@@ -160,13 +160,15 @@
         updateCursor();updateSelection();
         scheduleSession();
         workspaceNotice('Updated this clean tab from the current file on disk.');
+      } else if(existing.nativeSavePending && existing.nativeRev!==doc.revision){
+        workspaceNotice('A save is in progress. Reopen this file after saving finishes to refresh from disk.');
       } else if (existing.dirty && existing.nativeRev !== doc.revision) {
         workspaceNotice('File changed outside Leaf. Unsaved edits remain intact; use Save As to preserve them.');
       }
       return;
     }
     let tab = current();
-    if (!tab || tab.readonly || tab.nativePath || tab.dirty || tab.content !== '' || tab.name !== 'untitled.txt') {
+    if (!tab || tab.readonly || tab.nativeSavePending || tab.nativePath || tab.dirty || tab.content !== '' || tab.name !== 'untitled.txt') {
       newTab();
       tab = current();
     }
@@ -225,7 +227,10 @@
 
   async function save(saveAs, tab) {
     if (!tab || tab.readonly || !tabs.includes(tab)) return false;
-    if (tab === current()) saveActiveTabState();
+    if (tab === current()) {
+      if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+      saveActiveTabState();
+    }
     const tabId = tab.id;
     const contents = tab.content;
     const suggestedName = tab.name || 'untitled.md';
@@ -267,7 +272,12 @@
   function queuedSave(saveAs) {
     if(closing||restoring)return Promise.resolve(false);
     const tab = current();
-    const operation = saveQueue.catch(() => {}).then(() => save(saveAs, tab));
+    if(!tab||tab.readonly)return Promise.resolve(false);
+    // Reserve identity at enqueue time, including while another tab is saving.
+    tab.nativeSavePending=(tab.nativeSavePending||0)+1;
+    const operation = saveQueue.catch(() => {}).then(() => save(saveAs, tab)).finally(()=>{
+      tab.nativeSavePending--;
+    });
     saveQueue = operation.catch(() => {});
     return operation;
   }
@@ -337,7 +347,7 @@
       nativePath,
       nativeRev,
       nativeEol: disk ? (disk.lineEnding || 'lf') : 'lf',
-      ...(disk&&!dirty?{savedText:disk.content}:{})
+      ...(disk&&nativePath?{savedText:disk.content}:{})
     };
   }
 
@@ -413,6 +423,8 @@
         updateStats();
         if (currentMode !== 'write') renderPreview();
         renderTabs();
+        restoreActiveDocumentPosition(null);
+        updateCursor();updateSelection();
         const notices = [];
         if (missing.length) notices.push(missing.length +
           ' previously open file(s) are unavailable. Recovery drafts remain available.');
@@ -632,6 +644,7 @@
         if(restoring&&startupRestore)await startupRestore;
         body.inert=true;
         await saveQueue;
+        if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
         saveActiveTabState();
         if (!updateApproved && tabs.some(tab => tab.dirty) &&
             !confirm('Unsaved edits exist. Leaf will keep recovery drafts. Exit without saving them to disk?')) {
