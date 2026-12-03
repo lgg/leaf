@@ -164,6 +164,8 @@ fn read_document(path: &Path) -> Result<Document, String> {
         return Err("Only .md and .txt files are supported.".into());
     }
     let canonical = fs::canonicalize(path).map_err(|_| "File was moved, removed or cannot be accessed.".to_string())?;
+    if !is_text(&canonical) { return Err("The resolved file must be Markdown or text.".into()); }
+    let canonical_path = canonical.to_str().ok_or("File path cannot be represented safely as Unicode.")?.to_owned();
     // Reject oversized files before allocating their complete contents.
     // Recheck after read in case an external process grew the file meanwhile.
     let metadata = fs::metadata(&canonical)
@@ -186,7 +188,7 @@ fn read_document(path: &Path) -> Result<Document, String> {
     let name = canonical.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "untitled.md".into());
     let line_ending = (if content.contains("\r\n")
         && !content.replace("\r\n", "").contains('\n') { "crlf" } else { "lf" }).to_string();
-    Ok(Document { path: canonical.to_string_lossy().to_string(), name, content, revision, line_ending })
+    Ok(Document { path: canonical_path, name, content, revision, line_ending })
 }
 
 fn remember(state: &DesktopState, doc: &Document) -> Result<(), String> {
@@ -253,6 +255,13 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 fn atomic_write_with_revision_guard(
     path: &Path, bytes: &[u8], expected_revision: Option<&str>,
 ) -> Result<(), String> {
+    atomic_write_guarded(path, bytes, expected_revision, false)
+}
+
+// A newly selected destination must not replace a file created after selection.
+fn atomic_write_guarded(
+    path: &Path, bytes: &[u8], expected_revision: Option<&str>, create_only: bool,
+) -> Result<(), String> {
     let parent = path.parent().ok_or("Invalid file location.")?;
     let mut temp = tempfile::NamedTempFile::new_in(parent)
         .map_err(|_| "Cannot create a temporary file beside the document.".to_string())?;
@@ -268,7 +277,11 @@ fn atomic_write_with_revision_guard(
             return Err("File changed during saving. Your draft is intact; use Save As.".into());
         }
     }
-    temp.persist(path).map_err(|_| "Cannot replace the file. Check permissions, locks and available disk space.".to_string())?;
+    if create_only {
+        temp.persist_noclobber(path).map_err(|_| "Destination appeared or cannot be created. Your draft is intact; choose another path.".to_string())?;
+    } else {
+        temp.persist(path).map_err(|_| "Cannot replace the file. Check permissions, locks and available disk space.".to_string())?;
+    }
     Ok(())
 }
 
@@ -279,6 +292,37 @@ fn apply_line_ending(source: &str, line_ending: &str) -> Result<String, String> 
         "crlf" => Ok(source.replace("\r\n", "\n").replace('\n', "\r\n")),
         _ => Err("Invalid line-ending format.".into()),
     }
+}
+
+// Resolve the same path that will actually be written, without following a
+// final symlink or allowing lossy path conversion at the IPC boundary.
+fn canonical_save_destination(path: &Path) -> Result<PathBuf, String> {
+    if !is_text(path) { return Err("Choose a .md or .txt filename.".into()); }
+    let resolved = match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_file() => fs::canonicalize(path)
+            .map_err(|_| "Cannot resolve the selected document.".to_string())?,
+        Ok(_) => return Err("Save destination is not a regular file. Choose another location.".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let parent = path.parent().ok_or("Invalid save location.")?;
+            let parent = fs::canonicalize(parent).map_err(|_| "Cannot resolve the selected folder.".to_string())?;
+            parent.join(path.file_name().ok_or("Invalid filename.")?)
+        }
+        Err(_) => return Err("Cannot verify the selected destination.".into()),
+    };
+    if !is_text(&resolved) || resolved.to_str().is_none() {
+        return Err("Destination path cannot be represented safely as a Markdown/text file.".into());
+    }
+    Ok(resolved)
+}
+
+fn reject_protected_destination(destination: &Path, protected_paths: &[String]) -> Result<(), String> {
+    for protected in protected_paths {
+        let path = Path::new(protected);
+        if path == destination || fs::canonicalize(path).ok().as_deref() == Some(destination) {
+            return Err("This file is open in another Leaf document. Choose a different Save As destination.".into());
+        }
+    }
+    Ok(())
 }
 
 // Testable, disk-level write boundary shared by Save and Save As.
@@ -303,8 +347,24 @@ fn write_checked(
             return Err("The file changed outside Leaf. Your edits are intact. Use Save As.".into());
         }
     }
-    atomic_write_with_revision_guard(destination, contents.as_bytes(), revisions.map(|(expected, _)| expected))?;
-    read_document(destination)
+    let selected_revision;
+    let (guard, create_only) = match revisions {
+        Some((expected, _)) => (Some(expected), false),
+        None => match fs::symlink_metadata(destination) {
+            Ok(_) => {
+                selected_revision = read_revision_bounded(destination)?;
+                (Some(selected_revision.as_str()), false)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (None, true),
+            Err(_) => return Err("Cannot verify the selected destination.".into()),
+        },
+    };
+    atomic_write_guarded(destination, contents.as_bytes(), guard, create_only)?;
+    let saved = read_document(destination)?;
+    if saved.revision != digest(contents.as_bytes()) {
+        return Err("The file changed again after writing. Your draft remains open; verify the destination.".into());
+    }
+    Ok(saved)
 }
 
 
@@ -348,6 +408,7 @@ async fn desktop_save(
     suggested_name: String,
     save_as: bool,
     line_ending: String,
+    protected_paths: Vec<String>,
 ) -> Result<Option<SaveReceipt>, String> {
     if content.len() > 32 * 1024 * 1024 { return Err("Document exceeds the 32 MB safety limit.".into()); }
     let destination = if save_as || path.is_none() {
@@ -372,11 +433,19 @@ async fn desktop_save(
         PathBuf::from(selected)
     };
 
-    let revisions = if !save_as && path.is_some() {
-        let expected = expected_revision.ok_or("Document revision is missing. Use Save As.".to_string())?;
+    let destination = canonical_save_destination(&destination)?;
+    reject_protected_destination(&destination, &protected_paths)?;
+    let same_source = path.as_deref().is_some_and(|source| Path::new(source) == destination.as_path());
+    if !save_as && path.is_some() && !same_source {
+        return Err("The original file path changed. Your draft is intact; use Save As.".into());
+    }
+    // Selecting the original path through Save As must not bypass the normal
+    // external revision guard. A different destination is an explicit choice.
+    let revisions = if same_source {
+        let expected = expected_revision.ok_or("Document revision is missing. Choose another Save As destination.".to_string())?;
         let approved_revision = state.authorized.lock()
             .map_err(|_| "File registry unavailable.".to_string())?
-            .get(&path.clone().unwrap_or_default()).cloned()
+            .get(path.as_deref().ok_or("Missing file path.")?).cloned()
             .ok_or("File is no longer authorized for saving.")?;
         Some((expected, approved_revision))
     } else {
@@ -862,6 +931,46 @@ mod tests {
         write_checked(&destination, "new copy", None).unwrap();
         assert_eq!(fs::read_to_string(&original).unwrap(), "original");
         assert_eq!(fs::read_to_string(&destination).unwrap(), "new copy");
+    }
+
+    #[test]
+    fn save_as_rejects_other_open_paths_and_aliases_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("other.md");
+        fs::write(&other, b"other document").unwrap();
+        let canonical = canonical_save_destination(&other).unwrap();
+        let protected = vec![canonical.to_str().unwrap().to_owned()];
+        let alias = dir.path().join(".").join("other.md");
+        assert!(reject_protected_destination(&canonical_save_destination(&alias).unwrap(), &protected).is_err());
+        let copy = canonical_save_destination(&dir.path().join("copy.md")).unwrap();
+        assert!(reject_protected_destination(&copy, &protected).is_ok());
+        assert_eq!(fs::read(&other).unwrap(), b"other document");
+    }
+
+    #[test]
+    fn new_save_destination_never_clobbers_a_concurrently_created_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("new.md");
+        fs::write(&target, b"external writer").unwrap();
+        assert!(atomic_write_guarded(&target, b"my draft", None, true).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"external writer");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_destination_rejects_final_symlink_and_non_unicode_paths() {
+        use std::{ffi::OsString, os::unix::{ffi::OsStringExt, fs::symlink}};
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.md");
+        fs::write(&target, b"original").unwrap();
+        let link = dir.path().join("alias.md");
+        symlink(&target, &link).unwrap();
+        assert!(canonical_save_destination(&link).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"original");
+        let invalid = dir.path().join(OsString::from_vec(b"invalid-\xff.md".to_vec()));
+        fs::write(&invalid, b"original").unwrap();
+        assert!(read_document(&invalid).is_err());
+        assert!(canonical_save_destination(&invalid).is_err());
     }
 
     #[test]
