@@ -189,8 +189,11 @@ fn read_document(path: &Path) -> Result<Document, String> {
     let revision = digest(&bytes);
     let content = String::from_utf8(bytes).map_err(|_| "File is not UTF-8 text. Export it as UTF-8 before opening.".to_string())?;
     let name = canonical.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "untitled.md".into());
+    let without_pairs = content.replace("\r\n", "");
     let line_ending = (if content.contains("\r\n")
-        && !content.replace("\r\n", "").contains('\n') { "crlf" } else { "lf" }).to_string();
+        && !without_pairs.contains('\n') && !without_pairs.contains('\r') { "crlf" }
+        else if content.contains('\r') && !content.contains('\n') { "cr" }
+        else { "lf" }).to_string();
     Ok(Document { path: canonical_path, name, content, revision, line_ending })
 }
 
@@ -319,10 +322,16 @@ fn atomic_write_guarded(
 }
 
 // Textarea editing normalizes newlines. Preserve existing Windows CRLF files.
+fn normalized_editor_text(source: &str) -> String {
+    source.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 fn apply_line_ending(source: &str, line_ending: &str) -> Result<String, String> {
+    let normalized = normalized_editor_text(source);
     match line_ending {
-        "lf" => Ok(source.replace("\r\n", "\n")),
-        "crlf" => Ok(source.replace("\r\n", "\n").replace('\n', "\r\n")),
+        "lf" => Ok(normalized),
+        "crlf" => Ok(normalized.replace('\n', "\r\n")),
+        "cr" => Ok(normalized.replace('\n', "\r")),
         _ => Err("Invalid line-ending format.".into()),
     }
 }
@@ -378,6 +387,11 @@ fn write_checked(
         let disk = read_document(destination)?;
         if disk.revision != expected {
             return Err("The file changed outside Leaf. Your edits are intact. Use Save As.".into());
+        }
+        // A no-op Save must preserve the exact original bytes, including
+        // mixed line endings. Only an actual text edit may re-encode them.
+        if normalized_editor_text(&disk.content) == normalized_editor_text(contents) {
+            return Ok(disk);
         }
     }
     let selected_revision;
@@ -1047,6 +1061,30 @@ mod tests {
         let second = acquire_session_lock(&lock_path).unwrap();
         assert!(lock_path.is_file());
         drop(second);
+    }
+
+    #[test]
+    fn no_op_save_preserves_original_mixed_line_endings_and_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mixed.md");
+        let bytes = b"one\r\ntwo\nthree\rfour";
+        fs::write(&path, bytes).unwrap();
+        let opened = read_document(&path).unwrap();
+        let saved = write_checked(&path, "one\ntwo\nthree\nfour", Some((&opened.revision, &opened.revision))).unwrap();
+        assert_eq!(saved.revision, opened.revision);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn legacy_cr_line_endings_are_preserved_when_editing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.txt");
+        fs::write(&path, b"one\rtwo\r").unwrap();
+        let opened = read_document(&path).unwrap();
+        assert_eq!(opened.line_ending, "cr");
+        let encoded = apply_line_ending("one\nchanged\n", &opened.line_ending).unwrap();
+        write_checked(&path, &encoded, Some((&opened.revision, &opened.revision))).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"one\rchanged\r");
     }
 
     #[test]
