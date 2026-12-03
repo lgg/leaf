@@ -142,7 +142,9 @@
       // Refreshing before switching would overwrite the freshly read content.
       switchTab(existing.id);
       if (refreshCleanTabFromDisk(existing, doc)) {
+        const position=captureDocumentSplitPosition(editor);
         editor.value = existing.content;
+        restoreDocumentSplitPosition(editor,position);
         document.getElementById('filename-input').value = existing.name;
         isDirty = false;
         lastSavedContent = existing.content;
@@ -157,7 +159,7 @@
       return;
     }
     let tab = current();
-    if (!tab || tab.readonly || tab.nativePath || tab.dirty || tab.content.trim()) {
+    if (!tab || tab.readonly || tab.nativePath || tab.dirty || tab.content !== '' || tab.name !== 'untitled.txt') {
       newTab();
       tab = current();
     }
@@ -169,6 +171,9 @@
     tab.dirty = false;
     tab.handle = null;
     editor.value = doc.content;
+    documentSplitPositions.delete(tab.id);
+    restoreDocumentSplitPosition(editor,null);
+    documentSplitScroll.scrollTop=0;
     document.getElementById('filename-input').value = doc.name;
     fileHandle = null;
     isDirty = false;
@@ -179,7 +184,8 @@
     if (currentMode !== 'write') renderPreview();
     renderTabs();
     scheduleWorkspaceSave();
-    editor.focus();
+    if(currentMode!=='preview')editor.focus();
+    updateCursor();updateSelection();
   }
 
   async function open() {
@@ -228,7 +234,7 @@
       updatedTab.nativePath = doc.path;
       updatedTab.nativeRev = doc.revision;
       updatedTab.nativeEol = doc.lineEnding || 'lf';
-      finishDocumentSave(tabId, contents, null, doc.name);
+      finishDocumentSave(tabId, contents, null, doc.name, tab);
       // If the user kept typing during a save, mark the newer text dirty.
       if (tabId === activeTabId && editor.value !== contents) {
         updatedTab.dirty = true;

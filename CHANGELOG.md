@@ -1,5 +1,11 @@
 # Leaf — fork changelog
 
+## v1.13.1-lgg.1 — 2026-12-03 (Split views and native fonts audit)
+
+- Fix desktop staging regression test to distinguish actual native HTML markers from CSS selectors. Preserve independent view scroll/cursor state and normalize pane widths after window resizing.
+- Protect read-only help from keyboard formatting, avoid replacing named or whitespace-only native drafts, and guard against stale drag gestures, failed pointer capture and late saves.
+- Harden native font name validation and DirectWrite output handling. Retain the selected font through refresh and preserve web/PWA isolation.
+
 ## v1.13.0-lgg.1 — 2026-12-03 (Native system fonts)
 
 - Enumerate system font families using DirectWrite on Windows, CoreText on macOS and Fontconfig on Linux, without new Rust dependencies or external commands.

@@ -97,23 +97,24 @@ mod platform {
         // initialized out-pointers, and live COM objects; no pointer escapes.
         unsafe {
             let mut raw = null_mut();
-            let factory = Com::from_result(DWriteCreateFactory(0, &IID_FACTORY, &mut raw), raw)?;
+            let hr = DWriteCreateFactory(0, &IID_FACTORY, &mut raw);
+            let factory = Com::from_result(hr, raw)?;
             raw = null_mut();
             // TRUE asks DirectWrite to check for fonts installed since the last query.
-            let collection = Com::from_result(
-                (factory.table::<Factory>().get_system_font_collection)(factory.0, &mut raw, 1), raw)?;
+            let hr = (factory.table::<Factory>().get_system_font_collection)(factory.0, &mut raw, 1);
+            let collection = Com::from_result(hr, raw)?;
             let table = collection.table::<Collection>();
             let count = (table.get_font_family_count)(collection.0);
             let mut names = Vec::new();
             for index in 0..count {
                 raw = null_mut();
-                let family = match Com::from_result(
-                    (table.get_font_family)(collection.0, index, &mut raw), raw) {
+                let hr = (table.get_font_family)(collection.0, index, &mut raw);
+                let family = match Com::from_result(hr, raw) {
                     Ok(value) => value, Err(_) => continue,
                 };
                 raw = null_mut();
-                let localized = match Com::from_result(
-                    (family.table::<Family>().get_family_names)(family.0, &mut raw), raw) {
+                let hr = (family.table::<Family>().get_family_names)(family.0, &mut raw);
+                let localized = match Com::from_result(hr, raw) {
                     Ok(value) => value, Err(_) => continue,
                 };
                 let strings = localized.table::<LocalizedStrings>();
@@ -128,7 +129,7 @@ mod platform {
                     }
                 }
             }
-            if count > 0 && names.is_empty() {
+            if names.is_empty() {
                 return Err("DirectWrite returned no readable font names.".into());
             }
             Ok(names)

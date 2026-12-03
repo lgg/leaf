@@ -608,14 +608,14 @@ test('valid custom HEX input saves the choice; invalid input does not', () => {
 
 test('GitHub Pages service worker prefers fresh HTML and keeps an offline fallback', () => {
   const sw=fs.readFileSync(path.join(__dirname,'..','sw.js'),'utf8');
-  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v21'"));
+  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v22'"));
   assert.ok(sw.includes("request.mode === 'navigate'"));
   assert.ok(sw.includes("fetch(request).then(response"));
   assert.ok(sw.includes("caches.match('./editor.html')"));
 });
 
 test('fork version matches README, changelog and visible About version', () => {
-  const version='1.13.0-lgg.1';
+  const version='1.13.1-lgg.1';
   const readme=fs.readFileSync(path.join(__dirname,'..','README.md'),'utf8').replace(/\r\n/g, '\n');
   const changelog=fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8');
   assert.ok(html.includes('id="about-current-version">v'+version+'</strong>'));
@@ -1382,4 +1382,27 @@ test('native font selectors preserve saved choices across startup, refresh and m
   assert.equal(api.updateSystemFontOptions(['Arial','Fira Code']),2);
   assert.ok(ui.options.some(option=>option.value===second&&option.textContent==='Arial'));
   assert.equal(ui.options.filter(option=>option.value===second).length,1);
+});
+
+test('split resizing preserves total weights and feasible pixel minimum after window shrink', () => {
+  const code=between('function normalizeDocumentSplitWeights(', 'function updateDocumentSplitWidths(');
+  const normalize=new Function(code+';return normalizeDocumentSplitWeights;')();
+  for(const width of [2000,801,500,300]){
+    const input=[0.1,0.2,0.3,3.4],output=normalize(input,width);
+    const total=output.reduce((a,b)=>a+b,0);
+    assert.ok(Math.abs(total-4)<1e-8);
+    assert.ok(output.every(w=>w*width/total>=Math.min(100,width/4)-1e-8));
+    assert.deepEqual(input,[0.1,0.2,0.3,3.4]);
+  }
+});
+test('readonly Markdown help and IME composition are protected from formatting shortcuts', () => {
+  assert.ok(js.includes("function wrapSelection(before, after) {\n  if(editor.readOnly)return;"));
+  assert.ok(js.includes("if(e.isComposing||e.keyCode===229||editor.readOnly)return;"));
+});
+test('native font picker rejects unpaired UTF-16 surrogates', () => {
+  const code=between('function nativeFontValue(', 'function nativeFontFamily(');
+  const value=new Function(code+';return nativeFontValue;')();
+  assert.equal(value('\ud800'),null);
+  assert.equal(value('Font \udfff'),null);
+  assert.ok(value('Font 😀'));
 });

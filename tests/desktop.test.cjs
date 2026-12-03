@@ -36,9 +36,9 @@ test('Tauri capabilities do not enable unrestricted file system APIs', () => {
 test('Tauri and web release identifiers are coherent', () => {
   const config = require('../src-tauri/tauri.conf.json');
   const cargo = fs.readFileSync(path.join(root, 'src-tauri', 'Cargo.toml'), 'utf8');
-  assert.equal(config.version, '1.13.0');
-  assert.match(cargo, /version = "1\.13\.0"/);
-  assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /1\.13\.0-lgg\.1/);
+  assert.equal(config.version, '1.13.1');
+  assert.match(cargo, /version = "1\.13\.1"/);
+  assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /1\.13\.1-lgg\.1/);
 });
 
 test('desktop stage creates offline assets without adding web-only service worker', () => {
@@ -49,13 +49,13 @@ test('desktop stage creates offline assets without adding web-only service worke
   assert.ok(dist.includes('id="desktop-titlebar"'));
   // The portable ZIP and installed Setup share this exact staged UI: the PWA
   // installer must remain hidden even if WebView2 fires beforeinstallprompt.
-  assert.ok(dist.includes('data-leaf-desktop="true"'));
+  assert.match(dist, /<body\b[^>]*\bdata-leaf-desktop\s*=\s*["']true["']/i);
   assert.ok(dist.includes('id="leaf-native-install-guard"'));
   assert.match(dist, /#install-group, body\[data-leaf-desktop="true"\] #btn-install \{ display:none !important; \}/);
   assert.ok(dist.includes('function isLeafNativeDesktop()'));
   assert.ok(dist.includes("if (isLeafNativeDesktop()) {"));
   const webEditor = fs.readFileSync(path.join(root, 'editor.html'), 'utf8');
-  assert.ok(!webEditor.includes('data-leaf-desktop="true"'));
+  assert.ok(!/<body\b[^>]*\bdata-leaf-desktop\s*=\s*["']true["']/i.test(webEditor));
   assert.ok(!webEditor.includes('id="leaf-native-install-guard"'));
   assert.ok(dist.includes('data-tauri-drag-region'));
   assert.ok(dist.includes('desktop-titlebar.css'));
@@ -72,7 +72,7 @@ test('desktop stage creates offline assets without adding web-only service worke
   assert.ok(dist.includes('id="chk-about-show-startup"'));
   assert.ok(dist.includes('id="about-dialog-version"'));
   assert.ok(dist.includes('const SETTINGS_TAB_NAMES = Array.from('), 'all six settings tabs must be interactive');
-  assert.ok(dist.includes('id="about-dialog-version">v1.13.0-lgg.1'), 'welcome popup must have actual new version');
+  assert.ok(dist.includes('id="about-dialog-version">v1.13.1-lgg.1'), 'welcome popup must have actual new version');
   // Regressions seen in v1.11.1: old native startup defaults forced Welcome
   // back on, and Settings remained visible underneath the popup after restart.
   assert.ok(dist.includes("const ABOUT_STARTUP_KEY = 'leaf-about-startup-explicit-v1'"));
@@ -82,7 +82,7 @@ test('desktop stage creates offline assets without adding web-only service worke
   assert.ok(dist.includes("document.getElementById('settings-overlay').style.display='none';"));
   assert.ok(!dist.includes("aboutStartup.checked = document.body.dataset.leafDesktop === 'true'"));
 
-  assert.ok(dist.includes('id="about-current-version">v1.13.0-lgg.1'), 'Settings About must have current version');
+  assert.ok(dist.includes('id="about-current-version">v1.13.1-lgg.1'), 'Settings About must have current version');
   const popup = dist.slice(dist.indexOf('<!-- About Modal -->'),dist.indexOf('<script>',dist.indexOf('<!-- About Modal -->')));
   assert.ok(popup.includes('original repository') && popup.includes('fork repository'), 'welcome popup credits must not regress');
   assert.ok(!popup.includes('Version, repositories and updates are in Settings'));
@@ -635,7 +635,7 @@ test('native Windows updater checks prereleases and requires separate download a
   const main = fs.readFileSync(path.join(root,'src-tauri','src','main.rs'),'utf8');
   const updateCss = fs.readFileSync(path.join(root,'desktop','desktop-updater.css'),'utf8');
   const release = fs.readFileSync(path.join(root,'.github','workflows','windows-preview-release.yml'),'utf8');
-  assert.match(rust, /CURRENT_TAG: &str = "v1\.13\.0-lgg\.1-windows-rc\.1"/);
+  assert.match(rust, /CURRENT_TAG: &str = "v1\.13\.1-lgg\.1-windows-rc\.1"/);
   for (const action of ['desktop_check_update','desktop_download_update','desktop_apply_update']) {
     assert.ok(main.includes('desktop_updater::'+action));
     assert.ok(bridge.includes("'"+action+"'"));
@@ -669,7 +669,7 @@ test('native Windows updater checks prereleases and requires separate download a
   assert.ok(stage.includes('desktop-updater.css'));
   assert.ok(updateCss.includes('#desktop-update-panel'));
   assert.ok(!fs.readFileSync(path.join(root,'editor.html'),'utf8').includes('id="desktop-update-panel"'));
-  assert.ok(release.includes('TAG_NAME: v1.13.0-lgg.1-windows-rc.1'));
+  assert.ok(release.includes('TAG_NAME: v1.13.1-lgg.1-windows-rc.1'));
   assert.ok(release.includes('Clear release staging directories before downloading'));
   assert.ok(release.includes("Remove-Item -LiteralPath $folder -Recurse -Force"));
   assert.equal(release.split('merge-multiple: true').length-1,2);
@@ -813,4 +813,28 @@ test('desktop font refresh is single-flight, handles errors and allows explicit 
   resolve(['Arial','Fira Code']);await retry;
   assert.equal(updates,1);
   assert.ok(rows.every(row=>!row.b.disabled&&row.s.textContent.includes('2 system font families')));
+});
+
+test('native file opening preserves named or whitespace-only drafts and uses originating save identity', () => {
+  const source=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=source.indexOf('  function showDocument(doc)');
+  const end=source.indexOf('\n  async function open()',start);
+  assert.ok(start>=0&&end>start);
+  const code=source.slice(start,end);
+  for(const draft of [{name:'untitled.txt',content:'   '},{name:'named.md',content:''},{name:'untitled.txt',content:''}]){
+    const first={id:1,dirty:false,...draft},tabs=[first],editor={value:first.content},filename={};
+    const show=new Function('tabs','editor','filename',
+      "let active=tabs[0],fileHandle=null,isDirty=false,lastSavedContent='',currentMode='write';"+
+      "const documentSplitPositions=new Map(),documentSplitScroll={scrollTop:0},document={getElementById:()=>filename};"+
+      "function saveActiveTabState(){}function current(){return active}function newTab(){active={id:2};tabs.push(active)}"+
+      "function seedMilestones(){}function updateStats(){}function renderTabs(){}function scheduleWorkspaceSave(){}"+
+      "function restoreDocumentSplitPosition(){}function updateCursor(){}function updateSelection(){}"+
+      code+";return showDocument;")(tabs,Object.assign(editor,{focus(){}}),filename);
+    show({path:'test.md',name:'test.md',content:'opened',revision:'new'});
+    const keep=draft.name!=='untitled.txt'||draft.content!=='';
+    assert.equal(tabs.length,keep?2:1);
+    if(keep){assert.equal(first.name,draft.name);assert.equal(first.content,draft.content);}
+    assert.equal(tabs[tabs.length-1].content,'opened');
+  }
+  assert.ok(source.includes('finishDocumentSave(tabId, contents, null, doc.name, tab)'));
 });
