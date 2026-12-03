@@ -905,3 +905,20 @@ test('queued native saves reserve blank tab identity immediately and release it 
   while(!finish)await Promise.resolve();
   finish(false);assert.equal(await pending,false);assert.equal(tab.nativeSavePending,0);
 });
+
+test('native recovery and disk refresh use LF editor baselines while preserving CRLF disk metadata', () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf('  function restoredTab('),end=bridge.indexOf('  async function restore()',start);
+  let prompts=0;const restore=new Function('confirm','workspaceNotice',bridge.slice(start,end)+';return restoredTab;')(()=>{prompts++;return true},()=>{});
+  const disk={path:'example.md',name:'example.md',revision:'r1',lineEnding:'crlf',content:'one\r\ntwo\r\n'};
+  const clean=restore({disk,saved:{dirty:false}},1,[]);
+  assert.equal(clean.content,'one\ntwo\n');assert.equal(clean.savedText,clean.content);assert.equal(clean.nativeEol,'crlf');assert.equal(clean.nativeRev,'r1');
+  const same=restore({disk,saved:{dirty:true,draft:'one\ntwo\n',revision:'r1'}},2,[]);
+  assert.equal(same.dirty,false);assert.equal(prompts,0);
+  const draft=restore({disk,saved:{dirty:true,draft:'one\r\nchanged\r\n',revision:'r1'}},3,[]);
+  assert.equal(draft.dirty,true);assert.equal(draft.content,'one\nchanged\n');assert.equal(draft.savedText,'one\ntwo\n');assert.equal(draft.nativeEol,'crlf');assert.equal(prompts,1);
+  const refreshStart=bridge.indexOf('  function refreshCleanTabFromDisk('),refreshEnd=bridge.indexOf('\n  function showDocument(',refreshStart);
+  const refresh=new Function(bridge.slice(refreshStart,refreshEnd)+';return refreshCleanTabFromDisk;')();
+  assert.equal(refresh(clean,{...disk,revision:'r2',content:'three\r\nfour'}),true);
+  assert.equal(clean.content,'three\nfour');assert.equal(clean.nativeRev,'r2');assert.equal(clean.nativeEol,'crlf');
+});
