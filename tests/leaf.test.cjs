@@ -1398,6 +1398,13 @@ test('native font selectors preserve saved choices across startup, refresh and m
   assert.equal(api.updateSystemFontOptions(['Arial','Fira Code']),2);
   assert.ok(ui.options.some(option=>option.value===second&&option.textContent==='Arial'));
   assert.equal(ui.options.filter(option=>option.value===second).length,1);
+  api.applySavedFontChoice(ui,"'JetBrains Mono', monospace",'--ui-font');
+  api.applySavedFontChoice(editor,"'JetBrains Mono', monospace",'--editor-font');
+  api.updateSystemFontOptions([]);
+  assert.equal(ui.querySelector().hidden,true);
+  api.applySavedFontChoice(ui,second,'--ui-font');
+  assert.equal(ui.querySelector().hidden,false);
+  assert.equal(ui.value,second);
 });
 
 test('split resizing preserves total weights and feasible pixel minimum after window shrink', () => {
@@ -1586,7 +1593,12 @@ test('IME composition is one undo transaction and cannot modify another document
   assert.equal(api.staleCompositionInput({isComposing:true}),true);
   assert.equal(api.staleCompositionInput({inputType:'insertText'}),false);
   api.endDocumentComposition();
+  assert.equal(api.staleCompositionInput({inputType:'insertFromComposition'}),true);
+  assert.equal(api.staleCompositionInput({inputType:'insertText'}),false);
   assert.equal(editor.value,'second');
+  api.startDocumentComposition();
+  assert.equal(api.staleCompositionInput({isComposing:true}),false);
+  api.endDocumentComposition();
   api.switchTo(first);
   assert.equal(editor.value,'a日本');
   assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'a日');
@@ -1656,4 +1668,17 @@ test('split mirrors share selection and CRT typography with the canonical editor
   for(const theme of ['body[data-theme="terminal"]','body[data-theme="terminal"].crt-on','body[data-theme="terminal"].amber-crt']){
     assert.ok(html.includes(theme+' .document-split-text,'));
   }
+});
+
+test('synchronized preview restores the real last scroll source even with a short editor', () => {
+  const source=between('function getScrollPct(', 'function makeDocumentScrollGuard(')+between('function captureDocumentSplitPosition(', 'function resetDocumentSplitWorkspace(');
+  const editor={scrollHeight:100,clientHeight:100,scrollTop:0,scrollLeft:0,setSelectionRange(){}};
+  const outer={scrollHeight:100,clientHeight:100,scrollTop:0};
+  const preview={scrollHeight:1000,clientHeight:100,scrollTop:0};
+  const restore=new Function('editor','documentSplitScroll','preview',"let currentMode='split',scrollSynced=true,lastScrolledPane='editor';function documentSplitsVisible(){return false}"+source+";return restoreActiveDocumentPosition;")(editor,outer,preview);
+  restore({pct:0,previewPct:.7,lastScrolledPane:'preview',split:false,editorMode:'split'});
+  assert.equal(preview.scrollTop,630);
+  editor.scrollHeight=1000;
+  restore({pct:.3,previewPct:.7,lastScrolledPane:'preview',split:false,editorMode:'split'});
+  assert.equal(editor.scrollTop,630);assert.equal(preview.scrollTop,630);
 });
