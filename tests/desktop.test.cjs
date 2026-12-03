@@ -934,3 +934,20 @@ test('native Save As and legacy session deduplication detach obsolete file bindi
   const a={nativePath:'same',nativeRev:'a',content:'A',savedText:'A'},b={nativePath:'same',nativeRev:'b',content:'B',savedText:'B'};
   assert.equal(api.deduplicateNativePaths([a,b],b),1);assert.equal(b.nativePath,'same');assert.equal(a.nativePath,null);assert.equal(a.content,'A');assert.equal(a.dirty,true);
 });
+
+test('native saves send all other open paths to the disk guard and retain drafts on rejection', async () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf('  function detachNativePathConflicts('),end=bridge.indexOf('  // Native Save and Save As',start);
+  const a={id:1,content:'draft A',dirty:true,nativePath:'a.md',nativeRev:'r1'},b={id:2,content:'draft B',dirty:true,nativePath:'b.md',nativeRev:'r2'},c={id:3,content:'draft C',dirty:true};
+  let payload;const notices=[];
+  const save=new Function('tabs','invoke','alert',"let activeTabId=1;function current(){return tabs[0]}function saveActiveTabState(){}function safeError(e){return String(e)}function finishDocumentSave(){throw Error('must not mark saved')}"+bridge.slice(start,end)+";return save;")([a,b,c],async(command,args)=>{payload=args;throw Error('protected destination')},s=>notices.push(s));
+  assert.equal(await save(true,a),false);assert.deepEqual(payload.protectedPaths,['b.md']);assert.equal(payload.path,'a.md');assert.equal(a.nativePath,'a.md');assert.equal(a.content,'draft A');assert.equal(b.content,'draft B');assert.equal(a.dirty,true);assert.equal(a.nativeWriteInProgress,false);assert.equal(notices.length,1);
+});
+test('native disk command checks destination identity before the serialized write', () => {
+  const native=fs.readFileSync(path.join(root,'src-tauri','src','main.rs'),'utf8');
+  const start=native.indexOf('async fn desktop_save('),end=native.indexOf('fn permitted_external_url(',start),save=native.slice(start,end);
+  assert.ok(save.indexOf('reject_protected_destination(&destination, &protected_paths)?')<save.indexOf('write_serialized('));
+  assert.ok(save.includes('let revisions = if same_source'));
+  assert.ok(native.includes('temp.persist_noclobber(path)'));
+  assert.ok(native.includes('saved.revision != digest(contents.as_bytes())'));
+});
