@@ -951,3 +951,15 @@ test('native disk command checks destination identity before the serialized writ
   assert.ok(native.includes('temp.persist_noclobber(path)'));
   assert.ok(native.includes('saved.revision != digest(contents.as_bytes())'));
 });
+
+test('native recovery ownership prevents simultaneous session and document overwrites', () => {
+  const native=fs.readFileSync(path.join(root,'src-tauri','src','main.rs'),'utf8');
+  const restore=native.slice(native.indexOf('fn desktop_restore('),native.indexOf('fn desktop_save_session('));
+  const session=native.slice(native.indexOf('fn desktop_save_session('),native.indexOf('fn main()'));
+  const save=native.slice(native.indexOf('async fn desktop_save('),native.indexOf('fn permitted_external_url('));
+  assert.ok(native.includes('fs2::FileExt::try_lock_exclusive(&lock)'));
+  assert.ok(restore.includes('hold_session_lock(&app, &state).and_then'));
+  assert.ok(session.includes('|| !owns_session_lock(&state)?'));
+  assert.ok(save.includes('if owns_session_lock(&state)?'));
+  assert.ok(save.includes('atomic_write_guarded(&destination, encoded.as_bytes(), None, true)'));
+});
