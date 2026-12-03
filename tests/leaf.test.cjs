@@ -1246,7 +1246,7 @@ test('split controller activates the real editor, preserves drafts and cursor, a
   const documents=Array.from({length:5},(_,i)=>({id:i+1,name:'file'+(i+1)+'.md',content:'content '+(i+1),dirty:false,handle:null}));
   editor.value=documents[0].content;filename.value=documents[0].name;
   const harness=new Function('document','window','editor','tabs',
-    "let activeTabId=1,nextTabId=6,currentMode='write',justWriteActive=false,isDirty=false,fileHandle=null,lastSavedContent='';"+
+    "let activeTabId=1,nextTabId=6,currentMode='write',justWriteActive=false,isDirty=false,fileHandle=null,lastSavedContent='',lastScrolledPane='editor';"+
     "function getActiveTab(){return tabs.find(t=>t.id===activeTabId)} function isLeafMobile(){return false}"+
     "function seedMilestones(){} function updateStats(){} function renderPreview(){} function scheduleWorkspaceSave(){}"+
     "function updateCursor(){} function updateSelection(){} function renderTabs(){renderDocumentSplits()}"+
@@ -1300,7 +1300,8 @@ test('split controller activates the real editor, preserves drafts and cursor, a
 
 test('split position resets when a document has no saved cursor and hidden views preserve selection', () => {
   const source=between('function captureDocumentSplitPosition(', 'function rememberDocumentSplitPosition(');
-  const {restoreDocumentSplitPosition}=new Function(source+';return {restoreDocumentSplitPosition};')();
+  const scroll=between('const documentScrollWrites=', 'function makeDocumentScrollGuard(');
+  const {restoreDocumentSplitPosition}=new Function(scroll+source+';return {restoreDocumentSplitPosition};')();
   const node={scrollTop:99,scrollLeft:10,setSelectionRange(a,b,d){this.selection=[a,b,d]}};
   restoreDocumentSplitPosition(node,null);
   assert.deepEqual(node.selection,[0,0,'none']);
@@ -1423,7 +1424,7 @@ test('native font picker rejects unpaired UTF-16 surrogates', () => {
 });
 
 test('deferred scroll restoration is bound to the exact tab, mode and generation', () => {
-  const code=between('function applyScrollPct(', 'function setMode(');
+  const code=between('const documentScrollWrites=', 'function setMode(');
   const api=new Function(code+";let documentScrollRevision=1,currentMode='split',tab={id:1};function getActiveTab(){return tab}"+
     ";return {applyScrollPct,makeDocumentScrollGuard,getTab:()=>tab,change:()=>{documentScrollRevision++},replace:()=>{tab={id:1}}};")();
   const el={scrollHeight:1000,clientHeight:100,scrollTop:0};
@@ -1460,7 +1461,7 @@ test('editor and split mirrors use the same configured font weight', () => {
 test('inactive document scroll transfers between single and split layouts by proportion', () => {
   const code=between('function captureDocumentSplitMirrorPosition(', 'function activateDocumentSplitMirror(');
   const helpers=between('function captureDocumentSplitPosition(', 'function restoreActiveDocumentPosition(');
-  const scroll=between('function applyScrollPct(', 'function makeDocumentScrollGuard(');
+  const scroll=between('const documentScrollWrites=', 'function makeDocumentScrollGuard(');
   const api=new Function(helpers+scroll+code+';return {captureDocumentSplitMirrorPosition,restoreDocumentSplitMirrorPosition};')();
   const node={scrollHeight:1000,clientHeight:100,scrollTop:0,scrollLeft:0,selectionStart:2,selectionEnd:3,selectionDirection:'forward',setSelectionRange(a,b,d){this.selectionStart=a;this.selectionEnd=b;this.selectionDirection=d}};
   api.restoreDocumentSplitMirrorPosition(node,{start:4,end:7,scroll:0,left:0,split:false,pct:.75});
@@ -1599,7 +1600,7 @@ test('preview scroll is isolated per document and survives editor mirror snapsho
   const outer={scrollHeight:100,clientHeight:100,scrollTop:0};
   const preview={scrollHeight:1000,clientHeight:100,scrollTop:450};
   const api=new Function('editor','documentSplitScroll','preview',
-    "let currentMode='preview',activeTabId=1,scrollSynced=false,documentSplitRenderedVisible=false;"+
+    "let currentMode='preview',activeTabId=1,scrollSynced=false,documentSplitRenderedVisible=false,lastScrolledPane='editor';"+
     "const documentSplitPositions=new Map();function getActiveTab(){return {id:activeTabId}}function documentSplitsVisible(){return false}"+
     scroll+pos+mirror+";return {rememberDocumentSplitPosition,restoreActiveDocumentPosition,storeDocumentSplitMirrorPosition,positions:documentSplitPositions,switchTo:id=>{activeTabId=id}};")(editor,outer,preview);
   api.rememberDocumentSplitPosition();assert.equal(api.positions.get(1).previewPct,.5);
@@ -1623,4 +1624,36 @@ test('real edit notifications keep the current tab content and dirty flag synchr
   api.runDocumentHistory(false);assert.equal(tab.content,'original');assert.equal(api.isDirty(),false);assert.equal(tab.dirty,false);
   api.runDocumentHistory(true);assert.equal(tab.content,'edited');assert.equal(api.isDirty(),true);
   assert.equal(api.renderCount(),3);
+});
+
+test('mode changes preserve independent editor and preview positions when sync is disabled', () => {
+  const source=between('function modeScrollPositions(', 'function makeDocumentScrollGuard(');
+  const fn=new Function(source+';return modeScrollPositions;')();
+  const position={pct:.2,previewPct:.8};
+  assert.deepEqual(fn(position,'split',false,'preview'),{editorPct:.2,previewPct:.8});
+  assert.deepEqual(fn(position,'split',true,'editor'),{editorPct:.2,previewPct:.2});
+  assert.deepEqual(fn(position,'split',true,'preview'),{editorPct:.8,previewPct:.8});
+  assert.deepEqual(fn({pct:.3},'write',false,'editor'),{editorPct:.3,previewPct:.3});
+});
+test('programmatic scroll events do not steal ownership or block an immediate reverse gesture', () => {
+  const source=between('function getScrollPct(', 'function makeDocumentScrollGuard(');
+  const handlers=between('// Ignore only the scroll events caused by our own writes.', 'function updateSyncIcon()');
+  const makeNode=()=>({scrollTop:0,scrollHeight:1000,clientHeight:100,events:{},addEventListener(type,fn){this.events[type]=fn}});
+  const editor=makeNode(),preview=makeNode(),outer=makeNode(),button=makeNode();
+  outer.scrollHeight=outer.clientHeight;
+  const document={getElementById:id=>({editor,preview,'editor-scroll':outer,'btn-sync-scroll':button}[id])};
+  const state=new Function('document',"let currentMode='split',scrollSynced=true,lastScrolledPane='editor';function updateSyncIcon(){}function saveSettings(){}"+source+handlers+";return {last:()=>lastScrolledPane,write:writeDocumentScroll};")(document);
+  editor.scrollTop=180;editor.events.scroll();assert.equal(preview.scrollTop,180);assert.equal(state.last(),'editor');
+  preview.events.scroll();assert.equal(state.last(),'editor');
+  preview.scrollTop=540;preview.events.scroll();assert.equal(editor.scrollTop,540);assert.equal(state.last(),'preview');
+  editor.events.scroll();assert.equal(state.last(),'preview');
+  state.write(preview,360);preview.scrollTop=720;preview.events.scroll();assert.equal(editor.scrollTop,720);
+  button.events.click();editor.scrollTop=90;editor.events.scroll();assert.equal(preview.scrollTop,720);
+  button.events.click();assert.equal(preview.scrollTop,90);
+});
+test('split mirrors share selection and CRT typography with the canonical editor', () => {
+  assert.match(html,/#editor::selection, \.document-split-text::selection/);
+  for(const theme of ['body[data-theme="terminal"]','body[data-theme="terminal"].crt-on','body[data-theme="terminal"].amber-crt']){
+    assert.ok(html.includes(theme+' .document-split-text,'));
+  }
 });
