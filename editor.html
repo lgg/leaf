@@ -1875,15 +1875,31 @@ const JUST_WRITE_MINUTES = 30;
 let justWriteActive    = false;
 let justWriteWordStart = 0;
 let justWriteTabId     = null;
+let justWriteUntil     = 0;
+let justWriteTimer     = null;
+
+function scheduleJustWriteExpiry(){
+  clearTimeout(justWriteTimer);
+  justWriteTimer=null;
+  if(!justWriteActive)return;
+  justWriteTimer=setTimeout(()=>{
+    justWriteTimer=null;
+    if(!justWriteActive)return;
+    if(Date.now()>=justWriteUntil)deactivateJustWrite(null,false);
+    else scheduleJustWriteExpiry();
+  },Math.max(0,Math.min(2000,justWriteUntil-Date.now())));
+}
 
 function activateJustWrite() {
   const until = Date.now() + JUST_WRITE_MINUTES * 60 * 1000;
+  justWriteUntil=until;
   justWriteActive    = true;
   justWriteWordStart = editor.value.trim() === '' ? 0 : editor.value.trim().split(/\s+/).length;
   justWriteTabId     = activeTabId;
-  localStorage.setItem(JUST_WRITE_KEY, JSON.stringify({
+  try{localStorage.setItem(JUST_WRITE_KEY, JSON.stringify({
     until, tabId: justWriteTabId, wordStart: justWriteWordStart
-  }));
+  }));}catch(_){}
+  scheduleJustWriteExpiry();
   document.body.classList.add('just-write');
   document.getElementById('theme-select').disabled = true;
   ['color-bg','color-text','color-accent','hex-bg','hex-text','hex-accent'].forEach(id => {
@@ -1894,9 +1910,11 @@ function activateJustWrite() {
 }
 
 function deactivateJustWrite(msg, force) {
-  localStorage.removeItem(JUST_WRITE_KEY);
+  try{localStorage.removeItem(JUST_WRITE_KEY);}catch(_){}
   justWriteActive = false;
   justWriteTabId  = null;
+  justWriteUntil=0;
+  clearTimeout(justWriteTimer);justWriteTimer=null;
   document.body.classList.remove('just-write');
   document.getElementById('theme-select').disabled = false;
   ['color-bg','color-text','color-accent','hex-bg','hex-text','hex-accent'].forEach(id => {
@@ -1916,13 +1934,14 @@ function deactivateJustWrite(msg, force) {
 
 function checkJustWrite() {
   // Clean up legacy key from pre-v1.5.3
-  localStorage.removeItem('leaf-just-write-until');
   try {
+    localStorage.removeItem('leaf-just-write-until');
     const raw = localStorage.getItem(JUST_WRITE_KEY);
     if (!raw) return;
     const state = JSON.parse(raw);
-    const until = state.until || 0;
-    if (until > Date.now()) {
+    const until = state.until;
+    if (Number.isFinite(until) && until > Date.now()) {
+      justWriteUntil=until;
       justWriteActive    = true;
       justWriteWordStart = typeof state.wordStart === 'number' ? state.wordStart : 0;
       justWriteTabId     = state.tabId != null ? state.tabId : activeTabId;
@@ -1935,33 +1954,16 @@ function checkJustWrite() {
       localStorage.removeItem(JUST_WRITE_KEY);
     }
   } catch(e) {
-    localStorage.removeItem(JUST_WRITE_KEY);
+    try{localStorage.removeItem(JUST_WRITE_KEY);}catch(_){}
   }
-  // Check expiry every 2 seconds
-  setTimeout(function tick() {
-    if (!justWriteActive) return;
-    try {
-      const raw = localStorage.getItem(JUST_WRITE_KEY);
-      const until = raw ? (JSON.parse(raw).until || 0) : 0;
-      if (Date.now() >= until) deactivateJustWrite(null, false);
-      else setTimeout(tick, 2000);
-    } catch(e) {
-      deactivateJustWrite(null, false);
-    }
-  }, 2000);
+  scheduleJustWriteExpiry();
 }
 
 // Check word count for early release — only counts on the tab Just Write started on
 function checkJustWriteRelease(words) {
   if (!justWriteActive) return;
-  // Check timer expiry on every call — catches cases where setTimeout was throttled
-  try {
-    const raw = localStorage.getItem(JUST_WRITE_KEY);
-    const until = raw ? (JSON.parse(raw).until || 0) : 0;
-    if (Date.now() >= until) { deactivateJustWrite(null, false); return; }
-  } catch(e) {
-    deactivateJustWrite(null, false); return;
-  }
+  // Check timer expiry on every call — catches cases where setTimeout was throttled.
+  if(Date.now()>=justWriteUntil){deactivateJustWrite(null,false);return;}
   if (activeTabId !== justWriteTabId) return;
   const wordsWritten = words - justWriteWordStart;
   if (wordsWritten >= JUST_WRITE_WORDS) {
@@ -2273,7 +2275,6 @@ document.getElementById('editor').addEventListener('keydown', resetIdleTimer);
 resetIdleTimer();
 
 // ── Just Write activation ─────────────────────────────────
-checkJustWrite();
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'J') {
     e.preventDefault();
@@ -4696,6 +4697,10 @@ if (!restoreWorkspace()) {
   if (!backups.length || !restoreWorkspace(backups[0].raw)) restoreAutosave();
 }
 persistWorkspace();
+// Restore the writing lock only after document identities and Split View
+// are initialized. Legacy records without tabId can now use the active tab.
+checkJustWrite();
+if(justWriteActive)renderTabs();
 if (!isLeafMobile()) editor.focus();
 
 // ── Welcome message ───────────────────────────────────────
