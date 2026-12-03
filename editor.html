@@ -2107,8 +2107,8 @@ function consumeDocumentScrollWrite(el){
 }
 function applyScrollPct(el, pct, valid=()=>true) {
   if(!valid())return;
-  const max=el.scrollHeight-el.clientHeight;
-  if(max>0&&Number.isFinite(pct))writeDocumentScroll(el,Math.max(0,Math.min(1,pct))*max);
+  const max=scrollExtent(el);
+  if(Number.isFinite(pct))writeDocumentScroll(el,Math.max(0,Math.min(1,pct))*max);
 }
 function modeScrollPositions(position,previousMode,synced,lastPane){
   const editorPct=position?.pct??position?.previewPct??0;
@@ -2342,9 +2342,10 @@ async function findWebHandleOwner(handle,excluded){
   if(!handle)return null;
   for(const tab of tabs.slice()){
     if(tab===excluded||!tab.handle)continue;
-    const same=tab.handle===handle||
-      (typeof handle.isSameEntry==='function'&&await handle.isSameEntry(tab.handle));
-    if(same&&tabs.includes(tab)&&tab.handle)return tab;
+    const candidate=tab.handle;
+    const same=candidate===handle||
+      (typeof handle.isSameEntry==='function'&&await handle.isSameEntry(candidate));
+    if(same&&tabs.includes(tab)&&tab.handle===candidate)return tab;
   }
   return null;
 }
@@ -2366,6 +2367,9 @@ async function webSaveTargetAvailable(handle,owner){
 function finishDocumentSave(tabId, savedText, handle, filename, originatingTab = null) {
   const tab = tabs.find(item => item.id === tabId);
   if (!tab || (originatingTab && tab !== originatingTab)) return;
+  // A save completion is another document snapshot boundary. Capture edits
+  // before replacing the saved baseline, even if input notification is late.
+  if(tabId===activeTabId&&!editor.readOnly&&editor.value!==tab.content)recordDocumentEdit();
   tab.webOpened = true;
   if(typeof rememberSavedDocumentText==='function')rememberSavedDocumentText(tab,savedText);
   tab.handle = handle;
@@ -2391,11 +2395,12 @@ function finishDocumentSave(tabId, savedText, handle, filename, originatingTab =
 
 async function saveFile() {
   if (window.leafDesktop) return window.leafDesktop.save();
-  if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
   const originatingTab=getActiveTab();
   if(!originatingTab||originatingTab.readonly)return false;
   // Do not race overlapping writes or file pickers for a single document.
   if(webSaveInProgress||originatingTab.webSavePending){workspaceNotice('A document is already being saved.');return false;}
+  if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+  if(typeof saveActiveTabState==='function')saveActiveTabState();
   webSaveInProgress=true;
   originatingTab.webSavePending=true;
   try{
@@ -2704,8 +2709,7 @@ document.getElementById('theme-select').addEventListener('change', function() {
     const select = document.getElementById('settings-font-select');
     if(!nativeFontFamily(select.value)){
       select.value = mono;
-      document.documentElement.style.setProperty('--editor-font', mono);
-      document.documentElement.style.setProperty('--editor-weight', '700');
+      applyDocumentTypography({'--editor-font':mono,'--editor-weight':'700'});
     }
   }
   document.documentElement.dataset.lastTheme = val;
@@ -2972,12 +2976,15 @@ function resetDocumentEditHistory(tab){
 function prepareDocumentEdit(){
   const tab=getActiveTab();if(!tab||editor.readOnly)return null;
   const position=historySelection(editor);
-  if(!tab.dirty&&typeof tab.savedText!=='string')rememberSavedDocumentText(tab,editor.value);
+  if(!tab.dirty&&typeof tab.savedText!=='string')rememberSavedDocumentText(tab,tab.content);
   let history=documentEditHistories.get(tab);
   if(documentComposition?.owner===tab&&!documentComposition.committed&&history)return history;
-  if(!history||history.text!==editor.value){
-    history=makeDocumentEditHistory(editor.value,position);documentEditHistories.set(tab,history);
-  }else history.position=position;
+  if(!history){
+    history=makeDocumentEditHistory(tab.content,position);documentEditHistories.set(tab,history);
+  }
+  // An unreported mutation is an edit, not a reason to erase all Undo/Redo.
+  if(history.text!==editor.value)pushDocumentEdit(history,editor.value,position);
+  else history.position=position;
   return history;
 }
 function recordDocumentEdit(){
@@ -3027,7 +3034,7 @@ function leaveDocumentComposition(){
 }
 function staleCompositionInput(event){
   const compositionInput=event.isComposing||event.inputType==='insertCompositionText'||
-    event.inputType==='deleteCompositionText'||event.inputType==='insertFromComposition';
+    event.inputType==='deleteCompositionText'||event.inputType==='insertFromComposition'||event.inputType==='deleteByComposition';
   if(!compositionInput)return false;
   const tab=getActiveTab();
   return Boolean((documentComposition&&documentComposition.owner!==tab)||
@@ -4033,7 +4040,15 @@ function makeDocumentSplitMirror(id){
   node.addEventListener('blur',()=>{pointerSelecting=false;});
   node.addEventListener('focus',()=>{if(!pointerSelecting)activate();});
   node.addEventListener('click',()=>{pointerSelecting=false;activate();});
-  node.addEventListener('keydown',event=>{if(event.key!=='Tab'&&event.key!=='Escape'){pointerSelecting=false;activate();}});
+  node.addEventListener('keydown',event=>{
+    // Copy must remain native while a readonly mirror has a selection.
+    // Activating it removes the event's target before the default copy action.
+    if(event.key==='Tab'||event.key==='Escape'||event.isComposing||event.keyCode===229)return;
+    if(event.ctrlKey||event.metaKey){
+      if(event.key.toLowerCase()==='c'&&!event.shiftKey&&!event.altKey)return;
+    }
+    pointerSelecting=false;activate();
+  });
   node.addEventListener('pointerup',event=>{if(pointerSelecting){pointerSelecting=false;if(event.button===0)activate();}});
   node.addEventListener('contextmenu',()=>{pointerSelecting=false;});
   node.addEventListener('scroll',()=>{if(id!==activeTabId&&node.isConnected&&tabs.includes(owner))storeDocumentSplitMirrorPosition(id,node);},{passive:true});
