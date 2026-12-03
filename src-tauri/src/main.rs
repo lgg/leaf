@@ -84,7 +84,7 @@ struct SessionTab {
 struct Session {
     #[serde(default)]
     active_index: usize,
-    #[serde(default)]
+    // Missing tabs is corrupt recovery, not an intentionally empty session.
     tabs: Vec<SessionTab>,
 }
 
@@ -821,6 +821,8 @@ mod tests {
         assert_eq!(saved.tabs[0].draft.as_deref(), Some("safe text"));
         assert_eq!(saved.tabs[0].browser_title, "Recovered draft");
         assert!(read_session_bounded(std::io::Cursor::new(b"{invalid".as_slice())).is_none());
+        assert!(read_session_bounded(br#"{"activeIndex":0,"drafts":[{"body":"preserve me"}]}"#.as_slice()).is_none());
+        assert!(read_session_bounded(br#"{"tabs":[]}"#.as_slice()).is_some());
     }
 
     #[test]
