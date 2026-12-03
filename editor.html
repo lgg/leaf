@@ -2408,7 +2408,15 @@ async function saveFile() {
   const tabId = activeTabId;
   const filename = document.getElementById('filename-input').value || 'untitled.txt';
   const contents = editor.value;
-  const blob = new Blob([contents], {type:'text/plain;charset=utf-8'});
+  // Blob replaces lone UTF-16 surrogates with U+FFFD. Never silently report
+  // a successful save of a different text body.
+  if(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(contents)){
+    workspaceNotice('The document contains an incomplete Unicode character. Correct it before saving.');
+    return false;
+  }
+  const diskText=originatingTab.webEol==='crlf'?contents.replace(/\n/g,'\r\n'):
+    originatingTab.webEol==='cr'?contents.replace(/\n/g,'\r'):contents;
+  const blob = new Blob([diskText], {type:'text/plain;charset=utf-8'});
   const previousHandle = fileHandle;
 
   // The per-page flag is not sufficient: two Leaf windows can stage writes
@@ -2535,14 +2543,19 @@ async function saveFile() {
 
 // When opening a file, try to get a file handle so we can save back to it
 function showWebDocument(name,text,handle){
-  // Commit an active IME before deciding whether its blank tab is reusable.
+  // Commit an active IME and reconcile late input before deciding whether
+  // its blank tab is reusable. An unsaved deletion also owns a document.
   if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+  if(typeof saveActiveTabState==='function')saveActiveTabState();
   const active=getActiveTab();
   // Never reuse an empty file, readonly help, or a dirty blank draft.
   if(!active||active.readonly||active.webSavePending||active.handle||active.webOpened||active.name!=='untitled.txt'||isDirty||editor.value!=='')newTab();
   const tab=getActiveTab();
   if(typeof documentScrollRevision!=='undefined')documentScrollRevision++;
   // Match textarea's newline representation before creating a document baseline.
+  const withoutPairs=text.replace(/\r\n/g,'');
+  tab.webEol=text.includes('\r\n')&&!/[\r\n]/.test(withoutPairs)?'crlf':
+    text.includes('\r')&&!text.includes('\n')?'cr':'lf';
   text=text.replace(/\r\n?/g,'\n');
   tab.name=name;tab.content=text;tab.handle=handle;tab.dirty=false;tab.readonly=false;tab.webOpened=true;
   editor.value=text;editor.readOnly=false;
@@ -2655,6 +2668,8 @@ function makeMarkdownZip(entries) {
 
   for (const entry of entries) {
     const name = encoder.encode(entry.name);
+    if(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(entry.content))
+      throw new Error('Document contains an incomplete Unicode character: '+entry.name);
     const data = encoder.encode(entry.content);
     if (name.length > 65535 || data.length > 0xffffffff) throw new Error('Document exceeds ZIP limits.');
     const crc = zipCrc32(data);
