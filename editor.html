@@ -2728,9 +2728,7 @@ function blendHex(f,b,t){const[r1,g1,b1]=hexToRgb(f);const[r2,g2,b2]=hexToRgb(b)
 
 // ── Font / Size ───────────────────────────────────────────
 document.getElementById('settings-font-select').addEventListener('change', function() {
-  document.documentElement.style.setProperty('--editor-font', this.value);
-  const weight = editorFontWeight(this.value);
-  document.documentElement.style.setProperty('--editor-weight', weight);
+  applyDocumentTypography({'--editor-font':this.value,'--editor-weight':editorFontWeight(this.value)});
   saveSettings();
 });
 // Exact committed font size, independent of any unsaved text entry.
@@ -2745,7 +2743,8 @@ function applyFontSize(value, persist = true) {
   const size = parseFontSize(value);
   if (size === null) return false;
   appliedFontSize = size;
-  document.documentElement.style.setProperty('--font-size', size + 'px');
+  if(typeof applyDocumentTypography==='function')applyDocumentTypography({'--font-size':size+'px'});
+  else document.documentElement.style.setProperty('--font-size', size + 'px');
   const input = document.getElementById('settings-font-size-input');
   input.value = String(size);
   input.removeAttribute('aria-invalid');
@@ -2818,7 +2817,8 @@ function applyUiFontSize(value, persist = true) {
   const size = parseFontSize(value);
   if (size === null) return false;
   appliedUiFontSize = size;
-  document.documentElement.style.setProperty('--ui-font-size', size + 'px');
+  if(typeof applyDocumentTypography==='function')applyDocumentTypography({'--ui-font-size':size+'px'});
+  else document.documentElement.style.setProperty('--ui-font-size', size + 'px');
   const input = document.getElementById('settings-ui-font-size-input');
   input.value = String(size);
   input.removeAttribute('aria-invalid');
@@ -2847,7 +2847,7 @@ document.getElementById('settings-ui-font-size-input').addEventListener('input',
 });
 document.getElementById('settings-ui-font-size-slider').addEventListener('input', e => applyUiFontSize(e.target.value));
 document.getElementById('settings-ui-font-select').addEventListener('change', e => {
-  document.documentElement.style.setProperty('--ui-font', e.target.value);
+  applyDocumentTypography({'--ui-font':e.target.value});
   saveSettings();
 });
 
@@ -3563,8 +3563,10 @@ function applySavedFontChoice(select,value,property) {
   if(!Array.from(select.options||[]).some(option=>option.value===value)&&
       !restoreNativeFontOption(select,value))return false;
   select.value=value;
-  document.documentElement.style.setProperty(property,value);
-  if(property==='--editor-font')document.documentElement.style.setProperty('--editor-weight',editorFontWeight(value));
+  const styles={[property]:value};
+  if(property==='--editor-font')styles['--editor-weight']=editorFontWeight(value);
+  if(typeof applyDocumentTypography==='function')applyDocumentTypography(styles);
+  else for(const [name,setting] of Object.entries(styles))document.documentElement.style.setProperty(name,setting);
   return true;
 }
 function updateSystemFontOptions(families) {
@@ -3764,6 +3766,41 @@ let documentSplitDividers=[],documentSplitHeader=null,documentSplitMenu=null,doc
 let documentSplitResize=null;
 function cancelDocumentSplitResize(){if(documentSplitResize)documentSplitResize();}
 const documentSplitMain=document.getElementById('main'),documentSplitScroll=document.getElementById('editor-scroll');
+// Changing either typography can reflow all visible panes. Preserve each
+// document's own proportional scroll (not pixel offsets from the old font).
+// Do not focus the editor or alter any selection while settings is open.
+function applyDocumentTypography(styles){
+  const root=document.documentElement.style;
+  const changes=Object.entries(styles).filter(([key,value])=>root.getPropertyValue(key)!==value);
+  if(!changes.length)return;
+  const snapshot=node=>{
+    const max=node.scrollHeight-node.clientHeight;
+    return {node,top:node.scrollTop,pct:max>0?Math.max(0,Math.min(1,node.scrollTop/max)):0};
+  };
+  const editorVisible=currentMode!=='preview';
+  const activePosition=editorVisible?{
+    pct:getScrollPct(editor,documentSplitScroll),
+    inner:snapshot(editor),outer:snapshot(documentSplitScroll)
+  }:null;
+  const previewPosition=currentMode!=='write'?snapshot(preview):null;
+  const mirrors=Array.from(documentSplitMirrors.values(),mirror=>snapshot(mirror.node));
+  documentScrollRevision++;
+  for(const [key,value] of changes)root.setProperty(key,value);
+  function restore(node,pct,oldTop){
+    const max=node.scrollHeight-node.clientHeight;
+    writeDocumentScroll(node,max>0?pct*max:0);
+    // Layout itself can clamp scrollTop before the explicit write.
+    if(node.scrollTop!==oldTop)documentScrollWrites.set(node,node.scrollTop);
+  }
+  if(activePosition){
+    const target=editor.scrollHeight>editor.clientHeight?editor:documentSplitScroll;
+    const other=target===editor?documentSplitScroll:editor;
+    restore(other,0,other===editor?activePosition.inner.top:activePosition.outer.top);
+    restore(target,activePosition.pct,target===editor?activePosition.inner.top:activePosition.outer.top);
+  }
+  if(previewPosition)restore(preview,previewPosition.pct,previewPosition.top);
+  for(const item of mirrors)if(item.node.isConnected)restore(item.node,item.pct,item.top);
+}
 function splitLayoutAvailable(){return !isLeafMobile()&&!justWriteActive;}
 function documentSplitsVisible(){return splitLayoutAvailable()&&currentMode==='write'&&documentSplitIds.length>1;}
 function captureDocumentSplitPosition(node){
