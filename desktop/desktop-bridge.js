@@ -136,6 +136,10 @@
 
   function showDocument(doc) {
     if (!doc || !doc.path) return;
+    if(tabs.some(tab=>tab.nativeWriteInProgress)){
+      workspaceNotice('A file is being saved. Reopen this file after saving finishes.');
+      return;
+    }
     if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
     saveActiveTabState();
     const existing = tabs.find(tab => tab.nativePath === doc.path);
@@ -254,6 +258,7 @@
     const tabId = tab.id;
     const contents = tab.content;
     const suggestedName = tab.name || 'untitled.md';
+    tab.nativeWriteInProgress=true;
     try {
       const doc = await invoke('desktop_save', {
         path: tab.nativePath || null,
@@ -261,7 +266,8 @@
         content: contents,
         suggestedName: suggestedName,
         saveAs: !!saveAs,
-        lineEnding: tab.nativeEol || 'lf'
+        lineEnding: tab.nativeEol || 'lf',
+        protectedPaths: tabs.filter(other=>other!==tab&&other.nativePath).map(other=>other.nativePath)
       });
       if (!doc) return false; // cancelled OS dialog
       const updatedTab = tabs.find(item => item.id === tabId);
@@ -288,6 +294,8 @@
       alert('File was not saved: ' + safeError(error) +
         '\n\nYour draft is retained in Leaf. You can also use Save As.');
       return false;
+    }finally{
+      tab.nativeWriteInProgress=false;
     }
   }
 
