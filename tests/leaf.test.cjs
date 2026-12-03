@@ -1463,7 +1463,7 @@ test('web saves reject overlapping operations on the same tab and release the gu
   const picker=()=>new Promise(resolve=>{complete=resolve;});
   let calls=0;
   const save=new Function('tabs','tab','picker','Blob',
-    "const window={showSaveFilePicker:()=>picker()},document={getElementById:()=>({value:'note.md'})};"+
+    "const window={showSaveFilePicker:()=>picker(),navigator:{locks:{request:async(name,options,fn)=>fn({})}}},document={getElementById:()=>({value:'note.md'})};"+
     "let activeTabId=1,fileHandle=null,webSaveInProgress=false,webOpenInProgress=false;const editor={value:'draft'};function getActiveTab(){return tab}function webSaveTargetAvailable(){return true}"+
     "function workspaceNotice(){} function finishDocumentSave(){}"+
     code+";return saveFile;")(tabs,tab,()=>{calls++;return picker()},Blob);
@@ -1841,7 +1841,7 @@ test('web Save As refuses another tab file identity and serializes writes across
   const notices=[];let writes=0,resolvePicker;
   const handle={key:'same',name:'other.md',async isSameEntry(other){return other.key===this.key},async createWritable(){writes++;return {write:async()=>{},close:async()=>{}}}};
   const picker=()=>new Promise(resolve=>{resolvePicker=resolve});
-  const api=new Function('tabs','picker','notices','Blob',"let activeTabId=1,webSaveInProgress=false,webOpenInProgress=false,fileHandle=null;const window={showSaveFilePicker:picker},editor={value:'draft'},document={getElementById:()=>({value:'draft.md'})};function getActiveTab(){return tabs.find(t=>t.id===activeTabId)}function workspaceNotice(s){notices.push(s)}function finishDocumentSave(){throw Error('must not save')}"+identity+save+";return {saveFile,active:id=>activeTabId=id};")([first,second],picker,notices,Blob);
+  const api=new Function('tabs','picker','notices','Blob',"let activeTabId=1,webSaveInProgress=false,webOpenInProgress=false,fileHandle=null;const window={showSaveFilePicker:picker,navigator:{locks:{request:async(name,options,fn)=>fn({})}}},editor={value:'draft'},document={getElementById:()=>({value:'draft.md'})};function getActiveTab(){return tabs.find(t=>t.id===activeTabId)}function workspaceNotice(s){notices.push(s)}function finishDocumentSave(){throw Error('must not save')}"+identity+save+";return {saveFile,active:id=>activeTabId=id};")([first,second],picker,notices,Blob);
   const pending=api.saveFile();api.active(2);assert.equal(await api.saveFile(),false);
   resolvePicker(handle);assert.equal(await pending,false);assert.equal(writes,0);assert.equal(first.dirty,true);assert.equal(second.content,'other');
   assert.match(notices[1],/already open/);
@@ -1905,7 +1905,7 @@ test('web save refuses stale disk bytes and unconfirmed browser downloads', asyn
   const bytes=new Uint8Array([65]),tab={id:1,content:'draft',dirty:true,webDiskBytes:bytes};
   let writes=0,downloads=0,completed=0;const notices=[];
   const handle={getFile:async()=>({arrayBuffer:async()=>new Uint8Array([66]).buffer}),createWritable:async()=>{writes++;throw Error('must not write')}};
-  const api=new Function('tab','handle','notices','Blob','download','complete',"const tabs=[tab],window={},document={getElementById:()=>({value:'note.md'}),createElement:()=>({click:download})},URL={createObjectURL:()=>'',revokeObjectURL(){}},setTimeout=()=>{};let activeTabId=1,fileHandle=handle,webSaveInProgress=false,webOpenInProgress=false;const editor={value:'draft'};function getActiveTab(){return tab}function workspaceNotice(s){notices.push(s)}function webSaveTargetAvailable(){return true}function finishDocumentSave(){complete()}"+code+";return {saveFile,detach:()=>fileHandle=null};")(tab,handle,notices,Blob,()=>downloads++,()=>completed++);
+  const api=new Function('tab','handle','notices','Blob','download','complete',"const tabs=[tab],window={navigator:{locks:{request:async(name,options,fn)=>fn({})}}},document={getElementById:()=>({value:'note.md'}),createElement:()=>({click:download})},URL={createObjectURL:()=>'',revokeObjectURL(){}},setTimeout=()=>{};let activeTabId=1,fileHandle=handle,webSaveInProgress=false,webOpenInProgress=false;const editor={value:'draft'};function getActiveTab(){return tab}function workspaceNotice(s){notices.push(s)}function webSaveTargetAvailable(){return true}function finishDocumentSave(){complete()}"+code+";return {saveFile,detach:()=>fileHandle=null};")(tab,handle,notices,Blob,()=>downloads++,()=>completed++);
   assert.equal(await api.saveFile(),false);assert.equal(writes,0);assert.match(notices[0],/changed/);
   api.detach();assert.equal(await api.saveFile(),false);assert.equal(downloads,1);assert.equal(completed,0);assert.equal(tab.dirty,true);
 });
@@ -1925,7 +1925,7 @@ test('web save aborts staged bytes if disk changes during writing', async () => 
   const tab={id:1,content:'draft',dirty:true,webDiskBytes:new Uint8Array([65])};
   let reads=0,aborts=0,closes=0;const notices=[];
   const handle={getFile:async()=>({arrayBuffer:async()=>new Uint8Array([++reads===1?65:66]).buffer}),createWritable:async()=>({write:async()=>{},abort:async()=>{aborts++},close:async()=>{closes++}})};
-  const save=new Function('tab','handle','notices','Blob',"const tabs=[tab],window={},document={getElementById:()=>({value:'note.md'})};let activeTabId=1,fileHandle=handle,webSaveInProgress=false,webOpenInProgress=false;const editor={value:'draft'};function getActiveTab(){return tab}function workspaceNotice(s){notices.push(s)}function webSaveTargetAvailable(){return true}function finishDocumentSave(){throw Error('must not save')}"+code+";return saveFile;")(tab,handle,notices,Blob);
+  const save=new Function('tab','handle','notices','Blob',"const tabs=[tab],window={navigator:{locks:{request:async(name,options,fn)=>fn({})}}},document={getElementById:()=>({value:'note.md'})};let activeTabId=1,fileHandle=handle,webSaveInProgress=false,webOpenInProgress=false;const editor={value:'draft'};function getActiveTab(){return tab}function workspaceNotice(s){notices.push(s)}function webSaveTargetAvailable(){return true}function finishDocumentSave(){throw Error('must not save')}"+code+";return saveFile;")(tab,handle,notices,Blob);
   assert.equal(await save(),false);assert.equal(aborts,1);assert.equal(closes,0);assert.equal(tab.dirty,true);assert.match(notices[0],/changed during saving/);
 });
 
@@ -1941,6 +1941,27 @@ test('web save readback mismatch does not mark the document saved or allow closi
   const tab={id:1,content:'draft',dirty:true,webDiskBytes:new Uint8Array([65]),savedText:'A'};
   let reads=0,finished=0,closes=0;const notices=[];
   const handle={getFile:async()=>({arrayBuffer:async()=>new Uint8Array([++reads<=2?65:66]).buffer}),createWritable:async()=>({write:async()=>{},abort:async()=>{},close:async()=>{closes++}})};
-  const save=new Function('tab','handle','notices','Blob','complete',"const tabs=[tab],window={},document={getElementById:()=>({value:'note.md'})};let activeTabId=1,fileHandle=handle,webSaveInProgress=false,webOpenInProgress=false;const editor={value:'draft'};function getActiveTab(){return tab}function workspaceNotice(s){notices.push(s)}function webSaveTargetAvailable(){return true}function finishDocumentSave(){complete()}"+code+";return saveFile;")(tab,handle,notices,Blob,()=>finished++);
+  const save=new Function('tab','handle','notices','Blob','complete',"const tabs=[tab],window={navigator:{locks:{request:async(name,options,fn)=>fn({})}}},document={getElementById:()=>({value:'note.md'})};let activeTabId=1,fileHandle=handle,webSaveInProgress=false,webOpenInProgress=false;const editor={value:'draft'};function getActiveTab(){return tab}function workspaceNotice(s){notices.push(s)}function webSaveTargetAvailable(){return true}function finishDocumentSave(){complete()}"+code+";return saveFile;")(tab,handle,notices,Blob,()=>finished++);
   assert.equal(await save(),false);assert.equal(closes,1);assert.equal(finished,0);assert.equal(tab.dirty,true);assert.match(notices[0],/changed after saving/);
+});
+
+test('browser windows share the same exclusive write lock and reject a competing save before touching disk', async () => {
+  const code=between('async function saveFile()', '// When opening a file');
+  let held=false,writes=0,releaseWrite;const notices=[];
+  const manager={request:async(name,opts,fn)=>{
+    assert.equal(name,'leaf-document-write-v1');assert.equal(opts.mode,'exclusive');assert.equal(opts.ifAvailable,true);
+    if(held)return fn(null);
+    held=true;try{return await fn({})}finally{held=false}
+  }};
+  let body=new Uint8Array([65]);const handle={getFile:async()=>({arrayBuffer:async()=>body.buffer}),createWritable:async opts=>{
+    assert.equal(opts.mode,'exclusive');writes++;let pending;
+    return {write:async blob=>{pending=new Uint8Array(await blob.arrayBuffer());await new Promise(resolve=>releaseWrite=resolve)},close:async()=>{body=pending},abort:async()=>{}}
+  }};
+  const make=tab=>new Function('tab','handle','manager','notices','Blob',"const tabs=[tab],window={navigator:{locks:manager}},document={getElementById:()=>({value:'note.md'})};let activeTabId=1,fileHandle=handle,webSaveInProgress=false,webOpenInProgress=false;const editor={value:tab.content};function getActiveTab(){return tab}function workspaceNotice(s){notices.push(s)}function webSaveTargetAvailable(){return true}function finishDocumentSave(){tab.dirty=false}"+code+";return saveFile;")(tab,handle,manager,notices,Blob);
+  const a={id:1,content:'first draft',dirty:true,webDiskBytes:new Uint8Array([65])},b={id:1,content:'second draft',dirty:true,webDiskBytes:new Uint8Array([65])};
+  const saveA=make(a),saveB=make(b),pending=saveA();
+  while(!releaseWrite)await Promise.resolve();
+  assert.equal(await saveB(),false);assert.equal(writes,1);assert.equal(b.dirty,true);assert.match(notices[0],/Another Leaf window/);
+  releaseWrite();assert.equal(await pending,true);assert.equal(a.dirty,false);
+  assert.equal(await saveB(),false);assert.equal(writes,1);assert.equal(b.dirty,true);assert.match(notices[1],/changed/);
 });
