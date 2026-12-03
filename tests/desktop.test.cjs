@@ -922,3 +922,15 @@ test('native recovery and disk refresh use LF editor baselines while preserving 
   assert.equal(refresh(clean,{...disk,revision:'r2',content:'three\r\nfour'}),true);
   assert.equal(clean.content,'three\nfour');assert.equal(clean.nativeRev,'r2');assert.equal(clean.nativeEol,'crlf');
 });
+
+test('native Save As and legacy session deduplication detach obsolete file bindings without losing pane content', async () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf('  function detachNativePathConflicts('),end=bridge.indexOf('  // Native Save and Save As',start);
+  const first={id:1,name:'new.md',content:'new body',dirty:true,nativePath:null};
+  const second={id:2,name:'existing.md',content:'other pane unsaved',dirty:false,nativePath:'existing.md',nativeRev:'r1',savedText:'old body'};
+  const tabs=[first,second],notices=[];let snapshot=0;
+  const api=new Function('tabs','notices','invoke','snapshot',"let activeTabId=2,isDirty=false,lastSavedContent='old body';const editor={value:'other pane latest edit'};function current(){return tabs[1]}function saveActiveTabState(){snapshot();current().content=editor.value}function workspaceNotice(s){notices.push(s)}function finishDocumentSave(id,body,handle,name,tab){tab.dirty=false;tab.savedText=body}function scheduleSession(){}function alert(s){throw Error(s)}function safeError(e){return String(e)}"+bridge.slice(start,end)+";return {save,deduplicateNativePaths,dirty:()=>isDirty};")(tabs,notices,async()=>({path:'existing.md',revision:'r2',lineEnding:'lf',name:'existing.md'}),()=>snapshot++);
+  assert.equal(await api.save(true,first),true);assert.equal(snapshot,1);assert.equal(first.nativePath,'existing.md');assert.equal(second.nativePath,null);assert.equal(second.nativeRev,null);assert.equal(second.savedText,undefined);assert.equal(second.content,'other pane latest edit');assert.equal(second.dirty,true);assert.equal(api.dirty(),true);assert.equal(notices.length,1);
+  const a={nativePath:'same',nativeRev:'a',content:'A',savedText:'A'},b={nativePath:'same',nativeRev:'b',content:'B',savedText:'B'};
+  assert.equal(api.deduplicateNativePaths([a,b],b),1);assert.equal(b.nativePath,'same');assert.equal(a.nativePath,null);assert.equal(a.content,'A');assert.equal(a.dirty,true);
+});
