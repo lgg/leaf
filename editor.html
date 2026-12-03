@@ -2411,22 +2411,24 @@ async function saveFile() {
 
 // When opening a file, try to get a file handle so we can save back to it
 function showWebDocument(name,text,handle){
+  // Commit an active IME before deciding whether its blank tab is reusable.
+  if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
   const active=getActiveTab();
   // Never reuse an empty file, readonly help, or a dirty blank draft.
   if(!active||active.readonly||active.handle||active.webOpened||active.name!=='untitled.txt'||isDirty||editor.value!=='')newTab();
   const tab=getActiveTab();
-  if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
   if(typeof documentScrollRevision!=='undefined')documentScrollRevision++;
   tab.name=name;tab.content=text;tab.handle=handle;tab.dirty=false;tab.readonly=false;tab.webOpened=true;
   editor.value=text;editor.readOnly=false;
   if(typeof resetDocumentEditHistory==='function')resetDocumentEditHistory(tab);
   documentSplitPositions.delete(tab.id);
-  restoreDocumentSplitPosition(editor,null);
   document.getElementById('filename-input').value=name;
   fileHandle=handle;seedMilestones(text.trim()?text.trim().split(/\s+/).length:0);
-  markClean();updateStats();updateCursor();updateSelection();
+  markClean();updateStats();
   if(currentMode!=='write')renderPreview();
   renderTabs();
+  restoreActiveDocumentPosition(null);
+  updateCursor();updateSelection();
 }
 async function openFileWithHandle() {
   if('showOpenFilePicker' in window){
@@ -2910,7 +2912,12 @@ function stepDocumentEdit(history,redo){
 }
 function resetDocumentEditHistory(tab){
   if(tab)documentEditHistories.delete(tab);
-  if(documentComposition?.owner===tab)documentComposition=null;
+  if(documentComposition?.owner===tab||retiredDocumentComposition?.has(tab)){
+    documentComposition=null;
+    // In-place replacement is a new editing context even when tab identity
+    // stays the same. Reject late composition events until a new IME starts.
+    retiredDocumentComposition=new WeakSet();
+  }
 }
 function prepareDocumentEdit(){
   const tab=getActiveTab();if(!tab||editor.readOnly)return null;
