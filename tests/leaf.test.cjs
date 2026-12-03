@@ -1965,3 +1965,15 @@ test('browser windows share the same exclusive write lock and reject a competing
   releaseWrite();assert.equal(await pending,true);assert.equal(a.dirty,false);
   assert.equal(await saveB(),false);assert.equal(writes,1);assert.equal(b.dirty,true);assert.match(notices[1],/changed/);
 });
+
+test('web save preserves CRLF and legacy CR and refuses incomplete Unicode before writing', async () => {
+  const code=between('async function saveFile()', '// When opening a file');
+  for(const [eol,expected] of [['crlf','a\r\nb'],['cr','a\rb'],['lf','a\nb']]){
+    let body=new Uint8Array([65]),staged,writes=0,finished=0;
+    const tab={id:1,content:'a\nb',dirty:true,webEol:eol,webDiskBytes:body};
+    const handle={getFile:async()=>({arrayBuffer:async()=>body.buffer}),createWritable:async()=>({write:async blob=>{writes++;staged=new Uint8Array(await blob.arrayBuffer())},close:async()=>{body=staged},abort:async()=>{}})};
+    const api=new Function('tab','handle','Blob','complete',"const tabs=[tab],window={navigator:{locks:{request:async(n,o,fn)=>fn({})}}},document={getElementById:()=>({value:'note.md'})};let activeTabId=1,fileHandle=handle,webSaveInProgress=false,webOpenInProgress=false;const editor={value:tab.content};function getActiveTab(){return tab}function workspaceNotice(){}function webSaveTargetAvailable(){return true}function finishDocumentSave(){complete()}"+code+";return {saveFile,text:s=>editor.value=s};")(tab,handle,Blob,()=>finished++);
+    assert.equal(await api.saveFile(),true);assert.equal(Array.from(body).join(','),Array.from(expected,c=>c.charCodeAt(0)).join(','));
+    api.text('bad'+String.fromCharCode(0xd800));assert.equal(await api.saveFile(),false);assert.equal(writes,1);assert.equal(finished,1);
+  }
+});
