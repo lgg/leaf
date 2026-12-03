@@ -163,6 +163,8 @@ test('desktop restart preserves a discarded dirty draft as a separate recovery t
   const ordinary = create(true)(sameDisk, 2, []);
   assert.equal(ordinary.nativePath, 'example-path.md');
   assert.equal(ordinary.dirty, true);
+  assert.equal(ordinary.savedText,'external change');
+  assert.equal(draft.savedText,undefined);
 
   const unknownRevision = structuredClone(item);
   unknownRevision.saved.revision = null;
@@ -491,6 +493,9 @@ test('opening an already-open file refreshes clean tabs but preserves dirty edit
   assert.equal(refresh(clean,disk),false);
   const dirty = {content:'valuable unsaved edits',nativeRev:'old-revision',dirty:true};
   assert.equal(refresh(dirty,disk),false);
+  const pending={content:'saving',nativeRev:'old-revision',dirty:false,nativeSavePending:1};
+  assert.equal(refresh(pending,disk),false);
+  assert.equal(pending.content,'saving');
   assert.equal(dirty.content,'valuable unsaved edits');
   assert.equal(dirty.nativeRev,'old-revision');
   const open = bridge.slice(end,bridge.indexOf('\n  async function open(',end));
@@ -822,7 +827,7 @@ test('native file opening preserves named or whitespace-only drafts and uses ori
   const end=source.indexOf('\n  async function open()',start);
   assert.ok(start>=0&&end>start);
   const code=source.slice(start,end);
-  for(const draft of [{name:'untitled.txt',content:'   '},{name:'named.md',content:''},{name:'untitled.txt',content:''}]){
+  for(const draft of [{name:'untitled.txt',content:'   '},{name:'named.md',content:''},{name:'untitled.txt',content:'',nativeSavePending:1},{name:'untitled.txt',content:''}]){
     const first={id:1,dirty:false,...draft},tabs=[first],editor={value:first.content},filename={};
     const show=new Function('tabs','editor','filename',
       "let active=tabs[0],fileHandle=null,isDirty=false,lastSavedContent='',currentMode='write';"+
@@ -832,7 +837,7 @@ test('native file opening preserves named or whitespace-only drafts and uses ori
       "function restoreActiveDocumentPosition(){}function updateCursor(){}function updateSelection(){}"+
       code+";return showDocument;")(tabs,Object.assign(editor,{focus(){}}),filename);
     show({path:'test.md',name:'test.md',content:'opened',revision:'new'});
-    const keep=draft.name!=='untitled.txt'||draft.content!=='';
+    const keep=!!draft.nativeSavePending||draft.name!=='untitled.txt'||draft.content!=='';
     assert.equal(tabs.length,keep?2:1);
     if(keep){assert.equal(first.name,draft.name);assert.equal(first.content,draft.content);}
     assert.equal(tabs[tabs.length-1].content,'opened');
@@ -887,4 +892,16 @@ test('native reopen commits IME before testing dirty state and keeps the origina
   open({path:'existing.md',name:'existing.md',content:'new disk',revision:'new'});
   assert.equal(first.content,'draft 日');assert.equal(first.nativeRev,'old');assert.equal(first.dirty,true);
   assert.deepEqual(order,['ime','save','switch','notice']);
+});
+
+test('queued native saves reserve blank tab identity immediately and release it on failure', async () => {
+  const source=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=source.indexOf('  function queuedSave('),end=source.indexOf('\n  function restoredTab(',start);
+  const tab={id:1};let finish;
+  const queued=new Function('save','current','let saveQueue=Promise.resolve(),closing=false,restoring=false;'+source.slice(start,end)+';return queuedSave;')(
+    ()=>new Promise(resolve=>{finish=resolve}),()=>tab);
+  const pending=queued(false);
+  assert.equal(tab.nativeSavePending,1);
+  while(!finish)await Promise.resolve();
+  finish(false);assert.equal(await pending,false);assert.equal(tab.nativeSavePending,0);
 });
