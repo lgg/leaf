@@ -36,9 +36,9 @@ test('Tauri capabilities do not enable unrestricted file system APIs', () => {
 test('Tauri and web release identifiers are coherent', () => {
   const config = require('../src-tauri/tauri.conf.json');
   const cargo = fs.readFileSync(path.join(root, 'src-tauri', 'Cargo.toml'), 'utf8');
-  assert.equal(config.version, '1.13.2');
-  assert.match(cargo, /version = "1\.13\.2"/);
-  assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /1\.13\.2-lgg\.1/);
+  assert.equal(config.version, '1.13.3');
+  assert.match(cargo, /version = "1\.13\.3"/);
+  assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /1\.13\.3-lgg\.1/);
 });
 
 test('desktop stage creates offline assets without adding web-only service worker', () => {
@@ -72,7 +72,7 @@ test('desktop stage creates offline assets without adding web-only service worke
   assert.ok(dist.includes('id="chk-about-show-startup"'));
   assert.ok(dist.includes('id="about-dialog-version"'));
   assert.ok(dist.includes('const SETTINGS_TAB_NAMES = Array.from('), 'all six settings tabs must be interactive');
-  assert.ok(dist.includes('id="about-dialog-version">v1.13.2-lgg.1'), 'welcome popup must have actual new version');
+  assert.ok(dist.includes('id="about-dialog-version">v1.13.3-lgg.1'), 'welcome popup must have actual new version');
   // Regressions seen in v1.11.1: old native startup defaults forced Welcome
   // back on, and Settings remained visible underneath the popup after restart.
   assert.ok(dist.includes("const ABOUT_STARTUP_KEY = 'leaf-about-startup-explicit-v1'"));
@@ -82,7 +82,7 @@ test('desktop stage creates offline assets without adding web-only service worke
   assert.ok(dist.includes("document.getElementById('settings-overlay').style.display='none';"));
   assert.ok(!dist.includes("aboutStartup.checked = document.body.dataset.leafDesktop === 'true'"));
 
-  assert.ok(dist.includes('id="about-current-version">v1.13.2-lgg.1'), 'Settings About must have current version');
+  assert.ok(dist.includes('id="about-current-version">v1.13.3-lgg.1'), 'Settings About must have current version');
   const popup = dist.slice(dist.indexOf('<!-- About Modal -->'),dist.indexOf('<script>',dist.indexOf('<!-- About Modal -->')));
   assert.ok(popup.includes('original repository') && popup.includes('fork repository'), 'welcome popup credits must not regress');
   assert.ok(!popup.includes('Version, repositories and updates are in Settings'));
@@ -163,6 +163,8 @@ test('desktop restart preserves a discarded dirty draft as a separate recovery t
   const ordinary = create(true)(sameDisk, 2, []);
   assert.equal(ordinary.nativePath, 'example-path.md');
   assert.equal(ordinary.dirty, true);
+  assert.equal(ordinary.savedText,'external change');
+  assert.equal(draft.savedText,undefined);
 
   const unknownRevision = structuredClone(item);
   unknownRevision.saved.revision = null;
@@ -277,7 +279,7 @@ test('binary privacy diagnostic labels reveal no raw host folders', () => {
 
 test('merged main and trusted desktop branches use the privacy-gated self-hosted Windows runner', () => {
   const yaml = fs.readFileSync(path.join(root, '.github/workflows/desktop-windows.yml'), 'utf8').replace(/\r\n/g, '\n');
-  assert.ok(yaml.includes("branches: ['main', 'desktop/**', 'release/**']"));
+  assert.ok(yaml.includes("branches: ['main', 'desktop/**', 'release/**', 'audit/split-font-hardening']"));
   assert.ok(yaml.includes('workflow_dispatch:'));
   assert.ok(yaml.includes('runs-on: [self-hosted, leaf-runner-ci]'));
   assert.ok(yaml.includes('permissions:' + String.fromCharCode(10) + '  contents: read'));
@@ -321,7 +323,7 @@ test('native save calls are serialized so concurrent file writes cannot use stal
   const observed = [];
   let focused={id:1};
   const targets=[];
-  const call = new Function('save','current', 'let saveQueue = Promise.resolve(); ' + code +
+  const call = new Function('save','current', 'let saveQueue = Promise.resolve(),closing=false,restoring=false,nativeOpenPending=false; ' + code +
     '; return queuedSave;')(async (saveAs,tab) => {
       targets.push(tab.id);
       active++;
@@ -491,6 +493,9 @@ test('opening an already-open file refreshes clean tabs but preserves dirty edit
   assert.equal(refresh(clean,disk),false);
   const dirty = {content:'valuable unsaved edits',nativeRev:'old-revision',dirty:true};
   assert.equal(refresh(dirty,disk),false);
+  const pending={content:'saving',nativeRev:'old-revision',dirty:false,nativeSavePending:1};
+  assert.equal(refresh(pending,disk),false);
+  assert.equal(pending.content,'saving');
   assert.equal(dirty.content,'valuable unsaved edits');
   assert.equal(dirty.nativeRev,'old-revision');
   const open = bridge.slice(end,bridge.indexOf('\n  async function open(',end));
@@ -504,7 +509,7 @@ test('native close blocks duplicate requests until recovery is flushed and permi
   assert.ok(start >= 0 && end > start);
   const source = bridge.slice(start, end + 2);
   const create = new Function('win','tabs','confirm','saveActiveTabState','flushSession','alert','safeError',
-    'let closing=false,updateApproved=false; ' + source + '; return () => closing;');
+    'let closing=false,updateApproved=false,restoring=false,startupRestore=null,saveQueue=Promise.resolve();const document={body:{inert:false}}; ' + source + '; return () => closing;');
   let callback;
   let discarded = 0;
   let prevented = 0;
@@ -520,6 +525,7 @@ test('native close blocks duplicate requests until recovery is flushed and permi
   const evt = () => ({preventDefault() {prevented++;}});
   const first = callback(evt());
   const duplicate = callback(evt());
+  await Promise.resolve();
   assert.equal(prevented, 2, 'both OS close events must be intercepted');
   assert.equal(discarded, 1, 'prompt once while a close is pending');
   assert.equal(destroyed, 0);
@@ -635,7 +641,7 @@ test('native Windows updater checks prereleases and requires separate download a
   const main = fs.readFileSync(path.join(root,'src-tauri','src','main.rs'),'utf8');
   const updateCss = fs.readFileSync(path.join(root,'desktop','desktop-updater.css'),'utf8');
   const release = fs.readFileSync(path.join(root,'.github','workflows','windows-preview-release.yml'),'utf8');
-  assert.match(rust, /CURRENT_TAG: &str = "v1\.13\.2-lgg\.1-windows-rc\.1"/);
+  assert.match(rust, /CURRENT_TAG: &str = "v1\.13\.3-lgg\.1-windows-rc\.1"/);
   for (const action of ['desktop_check_update','desktop_download_update','desktop_apply_update']) {
     assert.ok(main.includes('desktop_updater::'+action));
     assert.ok(bridge.includes("'"+action+"'"));
@@ -669,7 +675,7 @@ test('native Windows updater checks prereleases and requires separate download a
   assert.ok(stage.includes('desktop-updater.css'));
   assert.ok(updateCss.includes('#desktop-update-panel'));
   assert.ok(!fs.readFileSync(path.join(root,'editor.html'),'utf8').includes('id="desktop-update-panel"'));
-  assert.ok(release.includes('TAG_NAME: v1.13.2-lgg.1-windows-rc.1'));
+  assert.ok(release.includes('TAG_NAME: v1.13.3-lgg.1-windows-rc.1'));
   assert.ok(release.includes('Clear release staging directories before downloading'));
   assert.ok(release.includes("Remove-Item -LiteralPath $folder -Recurse -Force"));
   assert.equal(release.split('merge-multiple: true').length-1,2);
@@ -821,20 +827,203 @@ test('native file opening preserves named or whitespace-only drafts and uses ori
   const end=source.indexOf('\n  async function open()',start);
   assert.ok(start>=0&&end>start);
   const code=source.slice(start,end);
-  for(const draft of [{name:'untitled.txt',content:'   '},{name:'named.md',content:''},{name:'untitled.txt',content:''}]){
+  for(const draft of [{name:'untitled.txt',content:'   '},{name:'named.md',content:''},{name:'untitled.txt',content:'',nativeSavePending:1},{name:'untitled.txt',content:''}]){
     const first={id:1,dirty:false,...draft},tabs=[first],editor={value:first.content},filename={};
     const show=new Function('tabs','editor','filename',
       "let active=tabs[0],fileHandle=null,isDirty=false,lastSavedContent='',currentMode='write';"+
       "const documentSplitPositions=new Map(),documentSplitScroll={scrollTop:0},document={getElementById:()=>filename};"+
       "function saveActiveTabState(){}function current(){return active}function newTab(){active={id:2};tabs.push(active)}"+
       "function seedMilestones(){}function updateStats(){}function renderTabs(){}function scheduleWorkspaceSave(){}"+
-      "function restoreDocumentSplitPosition(){}function updateCursor(){}function updateSelection(){}"+
+      "function restoreActiveDocumentPosition(){}function updateCursor(){}function updateSelection(){}"+
       code+";return showDocument;")(tabs,Object.assign(editor,{focus(){}}),filename);
     show({path:'test.md',name:'test.md',content:'opened',revision:'new'});
-    const keep=draft.name!=='untitled.txt'||draft.content!=='';
+    const keep=!!draft.nativeSavePending||draft.name!=='untitled.txt'||draft.content!=='';
     assert.equal(tabs.length,keep?2:1);
     if(keep){assert.equal(first.name,draft.name);assert.equal(first.content,draft.content);}
     assert.equal(tabs[tabs.length-1].content,'opened');
   }
   assert.ok(source.includes('finishDocumentSave(tabId, contents, null, doc.name, tab)'));
+});
+
+test('desktop startup blocks editing until the recovery session settles and queues native drops', () => {
+  const source=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=source.indexOf('  async function restore()');
+  const end=source.indexOf('\n  window.leafDesktop',start);
+  assert.ok(start>=0&&end>start);
+  assert.ok(source.slice(start,end).includes("body.inert=true;"));
+  assert.ok(source.slice(start,end).includes("body.inert=false;body.removeAttribute('aria-busy');"));
+  assert.ok(source.includes('startupRestore=restore();'));
+  assert.ok(source.includes('if(startupRestore)await startupRestore;'));
+});
+
+test('close waits for startup and accepted native saves, then snapshots the final document state', async () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf('win.onCloseRequested(async event => {'),end=bridge.indexOf('}).catch(() => {});',start);
+  let onClose,restore,save;const startup=new Promise(ok=>restore=ok),pending=new Promise(ok=>save=ok);
+  const order=[],body={inert:false};
+  const getClosing=new Function('win','tabs','confirm','saveActiveTabState','flushSession','alert','safeError','document','startupRestore','saveQueue',
+    'let closing=false,updateApproved=false,restoring=true;'+bridge.slice(start,end+2)+';return ()=>closing;')(
+    {onCloseRequested(fn){onClose=fn;return {catch(){}}},destroy:async()=>order.push('destroy')},[{dirty:true}],()=>true,
+    ()=>order.push('snapshot'),async()=>order.push('flush'),()=>{},String,{body},startup,pending);
+  const result=onClose({preventDefault(){}});
+  assert.equal(getClosing(),true);assert.deepEqual(order,[]);
+  restore();await Promise.resolve();assert.equal(body.inert,true);assert.deepEqual(order,[]);
+  save();await result;assert.deepEqual(order,['snapshot','flush','destroy']);
+});
+test('empty unsaved recovery draft is not silently marked clean', () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf('  function restoredTab('),end=bridge.indexOf('  async function restore()',start);
+  const restored=new Function(bridge.slice(start,end)+';return restoredTab;')({}); 
+  const tab=restored({saved:{name:'empty.txt',draft:'',dirty:true},disk:null},1,[]);
+  assert.equal(tab.dirty,true);assert.equal(tab.content,'');
+});
+
+test('native reopen commits IME before testing dirty state and keeps the originating draft', () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf('  function refreshCleanTabFromDisk('),end=bridge.indexOf('\n  async function open()',start);
+  const first={id:1,nativePath:'existing.md',nativeRev:'old',name:'existing.md',content:'original',dirty:false};
+  const editor={value:'original'},order=[];
+  const open=new Function('tabs','editor','order',
+    "const documentSplitPositions=new Map();let isDirty=false;function current(){return tabs[0]}"+
+    "function leaveDocumentComposition(){editor.value='draft 日';isDirty=true;order.push('ime')}"+
+    "function saveActiveTabState(){current().content=editor.value;current().dirty=isDirty;order.push('save')}"+
+    "function switchTab(){order.push('switch')}function rememberDocumentSplitPosition(){}function workspaceNotice(){order.push('notice')}"+
+    bridge.slice(start,end)+";return showDocument;")([first],editor,order);
+  open({path:'existing.md',name:'existing.md',content:'new disk',revision:'new'});
+  assert.equal(first.content,'draft 日');assert.equal(first.nativeRev,'old');assert.equal(first.dirty,true);
+  assert.deepEqual(order,['ime','save','switch','notice']);
+});
+
+test('queued native saves reserve blank tab identity immediately and release it on failure', async () => {
+  const source=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=source.indexOf('  function queuedSave('),end=source.indexOf('\n  function restoredTab(',start);
+  const tab={id:1};let finish;
+  const queued=new Function('save','current','let saveQueue=Promise.resolve(),closing=false,restoring=false,nativeOpenPending=false;'+source.slice(start,end)+';return queuedSave;')(
+    ()=>new Promise(resolve=>{finish=resolve}),()=>tab);
+  const pending=queued(false);
+  assert.equal(tab.nativeSavePending,1);
+  while(!finish)await Promise.resolve();
+  finish(false);assert.equal(await pending,false);assert.equal(tab.nativeSavePending,0);
+});
+
+test('native recovery and disk refresh use LF editor baselines while preserving CRLF disk metadata', () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf('  function restoredTab('),end=bridge.indexOf('  async function restore()',start);
+  let prompts=0;const restore=new Function('confirm','workspaceNotice',bridge.slice(start,end)+';return restoredTab;')(()=>{prompts++;return true},()=>{});
+  const disk={path:'example.md',name:'example.md',revision:'r1',lineEnding:'crlf',content:'one\r\ntwo\r\n'};
+  const clean=restore({disk,saved:{dirty:false}},1,[]);
+  assert.equal(clean.content,'one\ntwo\n');assert.equal(clean.savedText,clean.content);assert.equal(clean.nativeEol,'crlf');assert.equal(clean.nativeRev,'r1');
+  const same=restore({disk,saved:{dirty:true,draft:'one\ntwo\n',revision:'r1'}},2,[]);
+  assert.equal(same.dirty,false);assert.equal(prompts,0);
+  const draft=restore({disk,saved:{dirty:true,draft:'one\r\nchanged\r\n',revision:'r1'}},3,[]);
+  assert.equal(draft.dirty,true);assert.equal(draft.content,'one\nchanged\n');assert.equal(draft.savedText,'one\ntwo\n');assert.equal(draft.nativeEol,'crlf');assert.equal(prompts,1);
+  const refreshStart=bridge.indexOf('  function refreshCleanTabFromDisk('),refreshEnd=bridge.indexOf('\n  function showDocument(',refreshStart);
+  const refresh=new Function(bridge.slice(refreshStart,refreshEnd)+';return refreshCleanTabFromDisk;')();
+  assert.equal(refresh(clean,{...disk,revision:'r2',content:'three\r\nfour'}),true);
+  assert.equal(clean.content,'three\nfour');assert.equal(clean.nativeRev,'r2');assert.equal(clean.nativeEol,'crlf');
+});
+
+test('native Save As and legacy session deduplication detach obsolete file bindings without losing pane content', async () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf('  function detachNativePathConflicts('),end=bridge.indexOf('  // Native Save and Save As',start);
+  const first={id:1,name:'new.md',content:'new body',dirty:true,nativePath:null};
+  const second={id:2,name:'existing.md',content:'other pane unsaved',dirty:false,nativePath:'existing.md',nativeRev:'r1',savedText:'old body'};
+  const tabs=[first,second],notices=[];let snapshot=0;
+  const api=new Function('tabs','notices','invoke','snapshot',"let activeTabId=2,isDirty=false,lastSavedContent='old body';const editor={value:'other pane latest edit'};function current(){return tabs[1]}function saveActiveTabState(){snapshot();current().content=editor.value}function workspaceNotice(s){notices.push(s)}function finishDocumentSave(id,body,handle,name,tab){tab.dirty=false;tab.savedText=body}function scheduleSession(){}function alert(s){throw Error(s)}function safeError(e){return String(e)}"+bridge.slice(start,end)+";return {save,deduplicateNativePaths,dirty:()=>isDirty};")(tabs,notices,async()=>({path:'existing.md',revision:'r2',lineEnding:'lf',name:'existing.md'}),()=>snapshot++);
+  assert.equal(await api.save(true,first),true);assert.equal(snapshot,1);assert.equal(first.nativePath,'existing.md');assert.equal(second.nativePath,null);assert.equal(second.nativeRev,null);assert.equal(second.savedText,undefined);assert.equal(second.content,'other pane latest edit');assert.equal(second.dirty,true);assert.equal(api.dirty(),true);assert.equal(notices.length,1);
+  const a={nativePath:'same',nativeRev:'a',content:'A',savedText:'A'},b={nativePath:'same',nativeRev:'b',content:'B',savedText:'B'};
+  assert.equal(api.deduplicateNativePaths([a,b],b),1);assert.equal(b.nativePath,'same');assert.equal(a.nativePath,null);assert.equal(a.content,'A');assert.equal(a.dirty,true);
+});
+
+test('native saves send all other open paths to the disk guard and retain drafts on rejection', async () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf('  function detachNativePathConflicts('),end=bridge.indexOf('  // Native Save and Save As',start);
+  const a={id:1,content:'draft A',dirty:true,nativePath:'a.md',nativeRev:'r1'},b={id:2,content:'draft B',dirty:true,nativePath:'b.md',nativeRev:'r2'},c={id:3,content:'draft C',dirty:true};
+  let payload;const notices=[];
+  const save=new Function('tabs','invoke','alert',"let activeTabId=1;function current(){return tabs[0]}function saveActiveTabState(){}function safeError(e){return String(e)}function finishDocumentSave(){throw Error('must not mark saved')}"+bridge.slice(start,end)+";return save;")([a,b,c],async(command,args)=>{payload=args;throw Error('protected destination')},s=>notices.push(s));
+  assert.equal(await save(true,a),false);assert.deepEqual(payload.protectedPaths,['b.md']);assert.equal(payload.path,'a.md');assert.equal(a.nativePath,'a.md');assert.equal(a.content,'draft A');assert.equal(b.content,'draft B');assert.equal(a.dirty,true);assert.equal(a.nativeWriteInProgress,false);assert.equal(notices.length,1);
+});
+test('native disk command checks destination identity before the serialized write', () => {
+  const native=fs.readFileSync(path.join(root,'src-tauri','src','main.rs'),'utf8');
+  const start=native.indexOf('async fn desktop_save('),end=native.indexOf('fn permitted_external_url(',start),save=native.slice(start,end);
+  assert.ok(save.indexOf('reject_protected_destination(&destination, &protected_paths)?')<save.indexOf('write_serialized('));
+  assert.ok(save.includes('let revisions = if same_source'));
+  assert.ok(native.includes('temp.persist_noclobber(path)'));
+  assert.ok(native.includes('saved.revision != digest(contents.as_bytes())'));
+});
+
+test('native recovery ownership prevents simultaneous session and document overwrites', () => {
+  const native=fs.readFileSync(path.join(root,'src-tauri','src','main.rs'),'utf8');
+  const restore=native.slice(native.indexOf('fn desktop_restore('),native.indexOf('fn desktop_save_session('));
+  const session=native.slice(native.indexOf('fn desktop_save_session('),native.indexOf('fn main()'));
+  const save=native.slice(native.indexOf('async fn desktop_save('),native.indexOf('fn permitted_external_url('));
+  assert.ok(native.includes('fs2::FileExt::try_lock_exclusive(&lock)'));
+  assert.ok(restore.includes('hold_session_lock(&app, &state).and_then'));
+  assert.ok(session.includes('|| !owns_session_lock(&state)?'));
+  assert.ok(save.includes('if owns_session_lock(&state)?'));
+  assert.ok(save.includes('atomic_write_guarded(&destination, encoded.as_bytes(), None, true)'));
+});
+
+test('native recovery retains distinct draft content even if the historical dirty flag is false', () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf('  function restoredTab('),end=bridge.indexOf('  async function restore()',start);
+  let prompts=0;const restore=new Function('confirm','workspaceNotice',bridge.slice(start,end)+';return restoredTab;')(()=>{prompts++;return false},()=>{});
+  const copies=[];
+  const tab=restore({disk:{path:'disk.md',name:'disk.md',revision:'r1',lineEnding:'lf',content:'disk body'},saved:{dirty:false,draft:'unmarked draft',revision:'r1'}},1,copies);
+  assert.equal(prompts,1);assert.equal(tab.content,'disk body');assert.equal(copies.length,1);assert.equal(copies[0].content,'unmarked draft');assert.equal(copies[0].dirty,true);
+});
+test('native recovery validates required draft bodies before both restoration and persistence', () => {
+  const native=fs.readFileSync(path.join(root,'src-tauri','src','main.rs'),'utf8');
+  assert.ok(native.includes('(tab.dirty || tab.path.is_none()) && tab.draft.is_none()'));
+  assert.ok(native.includes('.and_then(validate_session_shape)'));
+  assert.ok(native.includes('let session = validate_session_shape(session)?;'));
+});
+
+test('native open and save reservations prevent stale file reads from racing a write', async () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const a=bridge.indexOf('  async function open()'),b=bridge.indexOf('  async function exportZip()',a);
+  const c=bridge.indexOf('  function queuedSave('),d=bridge.indexOf('  function restoredTab(',c);
+  const tab={id:1},notices=[],shown=[];let finishOpen,finishSave;
+  const api=new Function('tabs','invoke','save','notices','shown',"let nativeOpenPending=false,closing=false,restoring=false,saveQueue=Promise.resolve();function current(){return tabs[0]}function workspaceNotice(s){notices.push(s)}function showDocument(doc){shown.push(doc)}function alert(s){throw Error(s)}function safeError(e){return String(e)}"+bridge.slice(a,b)+bridge.slice(c,d)+";return {open,queuedSave};")([tab],()=>new Promise(resolve=>finishOpen=resolve),()=>new Promise(resolve=>finishSave=resolve),notices,shown);
+  const opening=api.open();assert.equal(await api.queuedSave(false),false);assert.equal(await api.open(),false);
+  finishOpen({path:'a.md'});assert.equal(await opening,true);assert.equal(shown.length,1);
+  const saving=api.queuedSave(false);assert.equal(await api.open(),false);
+  while(!finishSave)await Promise.resolve();finishSave(true);assert.equal(await saving,true);
+  assert.equal(tab.nativeSavePending,0);assert.equal(notices.length,3);
+});
+
+test('updater freezes editor and waits for accepted saves before recovery and handoff', async () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf("  if (installButton) installButton.addEventListener('click', async () => {");
+  const end=bridge.indexOf('  // One lightweight check after restoration',start);
+  assert.ok(start>=0&&end>start);
+  for (const failRecovery of [false,true]) {
+    const body={inert:false}, order=[];
+    let install,releaseSave;
+    const queue=new Promise(resolve=>releaseSave=resolve);
+    const button={disabled:false,addEventListener:(_event,handler)=>{install=handler}};
+    const invoke=async(command)=>{order.push(command)};
+    const tauri={window:{getCurrentWindow:()=>({close:async()=>{order.push('close');assert.equal(body.inert,true)}})}};
+    const getState=new Function('installButton','document','confirm','saveQueue','flushSession','invoke','tauri','order',
+      "let downloadedUpdate={mode:'portable',tag:'test'},closing=false,restoring=false,nativeOpenPending=false,updateApproved=false,updateStatus=null;"+
+      "function saveActiveTabState(){order.push('snapshot')}function leaveDocumentComposition(){order.push('composition')}"+
+      bridge.slice(start,end)+";return ()=>({closing,updateApproved});")(
+        button,{body},()=>true,queue,async()=>{order.push('flush');if(failRecovery)throw Error('recovery failed')},invoke,tauri,order);
+    const pending=install();
+    assert.equal(body.inert,true);
+    assert.equal(getState().closing,true);
+    assert.deepEqual(order,[]);
+    releaseSave();
+    await pending;
+    if(failRecovery){
+      assert.deepEqual(order,['composition','snapshot','flush']);
+      assert.equal(body.inert,false);
+      assert.equal(button.disabled,false);
+      assert.equal(getState().updateApproved,false);
+    }else{
+      assert.deepEqual(order,['composition','snapshot','flush','desktop_apply_update','close']);
+      assert.equal(getState().updateApproved,true);
+    }
+    assert.equal(getState().closing,false);
+  }
 });

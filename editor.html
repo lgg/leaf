@@ -294,7 +294,7 @@
     transition: background 0.3s;
   }
 
-  #editor::selection {
+  #editor::selection, .document-split-text::selection {
     background: var(--accent);
     color: var(--text);
   }
@@ -570,10 +570,12 @@
   body[data-theme="ash"]   { --bg:#b0b0b0; --surface:#a4a4a4; --text:#0e0e0e; --accent:#3a3a3a; --muted:#555555; --border:#909090; }
   body[data-theme="terminal"] { --bg:#0a0a0a; --surface:#0f0f0f; --text:#22cc22; --accent:#0a5c0a; --muted:#1a7a1a; --border:#1a3a1a; }
   body[data-theme="terminal"] #editor,
+  body[data-theme="terminal"] .document-split-text,
   body[data-theme="terminal"] #preview {
     text-shadow: 0 0 8px rgba(51,255,51,0.35);
   }
   body[data-theme="terminal"].crt-on #editor,
+  body[data-theme="terminal"].crt-on .document-split-text,
   body[data-theme="terminal"].crt-on #preview {
     text-shadow: 0 0 10px rgba(51,255,51,0.55), 0 0 3px rgba(51,255,51,0.7);
     -webkit-font-smoothing: none;
@@ -1007,6 +1009,7 @@
   /* ── Amber CRT mode ── */
   body[data-theme="terminal"].amber-crt { --text:#ffb000; --accent:#7a4a00; --muted:#a06a00; --border:#3a2200; }
   body[data-theme="terminal"].amber-crt #editor,
+  body[data-theme="terminal"].amber-crt .document-split-text,
   body[data-theme="terminal"].amber-crt #preview {
     text-shadow: 0 0 10px rgba(255,176,0,0.55), 0 0 3px rgba(255,176,0,0.7);
     -webkit-font-smoothing: none;
@@ -1389,7 +1392,7 @@
   line-height:1.8; outline:none; resize:none; border:0; background:transparent;
   color:var(--text); white-space:pre-wrap; word-break:break-word; caret-color:var(--accent);
 }
-.document-split-header { display:flex; align-items:center; flex:0 0 32px;
+.document-split-header { display:flex; align-items:center; flex:0 0 auto; min-height:32px;
   min-width:0; border-bottom:1px solid var(--border); background:var(--surface);
   color:var(--muted); font-family:var(--ui-font); font-size:var(--ui-font-size); }
 .document-split-header[hidden] { display:none !important; }
@@ -1727,7 +1730,7 @@
         <div><h3>Leaf</h3><p>A Markdown Editor</p></div>
       </div>
       <div class="settings-about-metadata">
-        <span>Version</span><strong id="about-current-version">v1.13.2-lgg.1</strong>
+        <span>Version</span><strong id="about-current-version">v1.13.3-lgg.1</strong>
         <span>Edition</span><strong id="about-install-type">Web browser</strong>
       </div>
       <h4 class="settings-mini-heading settings-mini-divider">Repositories</h4>
@@ -1760,7 +1763,7 @@
     <p class="about-credit">Vibe coded by <a href="https://github.com/uncle-jasper" target="_blank" rel="noopener noreferrer">Dan</a> · <a href="https://github.com/uncle-jasper/leaf" target="_blank" rel="noopener noreferrer">original repository</a></p>
     <p class="about-credit">updated by <a href="https://github.com/lgg" target="_blank" rel="noopener noreferrer">lgg</a> · <a href="https://github.com/lgg/leaf" target="_blank" rel="noopener noreferrer">fork repository</a></p>
     <p class="about-copy">© 2026</p>
-    <p class="about-version" id="about-dialog-version">v1.13.2-lgg.1</p>
+    <p class="about-version" id="about-dialog-version">v1.13.3-lgg.1</p>
     <p class="about-dialog-edition" id="about-dialog-install-type">Web browser</p>
     <div class="about-dialog-links">
       <a href="https://github.com/lgg/leaf/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
@@ -1778,7 +1781,7 @@
 <script>
 const README_CONTENT = `# Leaf — distraction-free Markdown editor
 
-**Fork version: v1.13.2-lgg.1** · Based on [uncle-jasper/leaf](https://github.com/uncle-jasper/leaf) v1.7 · Maintained by [lgg](https://github.com/lgg).
+**Fork version: v1.13.3-lgg.1** · Based on [uncle-jasper/leaf](https://github.com/uncle-jasper/leaf) v1.7 · Maintained by [lgg](https://github.com/lgg).
 
 Leaf is a focused, offline-capable Markdown and plain-text editor. It runs as a lightweight, single HTML file in a browser, installs as a PWA on phones, and has an **independent Tauri v2 desktop edition** that can edit real files on disk. No account, sync server, analytics or unnecessary background process.
 
@@ -1844,6 +1847,7 @@ Builds can download normal Cargo dependency crates during compilation; the workf
 ## Editor features shared across browser, PWA and desktop
 
 - Focused Markdown writing and preview; configurable themes, black mode, fonts and exact positive-integer pixel sizes (from 1px upward), with a separate visually clamped slider from 6–128px.
+- **Document undo/redo:** Ctrl+Z (Cmd+Z on macOS), Ctrl+Y or Ctrl/Cmd+Shift+Z use independent, session-only document histories, including split views. Each history retains up to 128 edits and 1 Mi UTF-16 code units of changed text; exceptionally large edits reset that history.
 - **Native system fonts:** Installed and portable desktop builds on Windows, Linux and macOS list the font families available from the operating system in both Appearance → Interface typography and Editor → Editor typography. Use \`refresh system fonts\` after installing fonts. Browser/PWA retains the built-in choices; system font names stay local, and saved choices survive restarts (with a fallback if a font is removed).
 - Styled Choose File button without the native file-picker input showing in the toolbar.
 - Independent persistent focus-mode setting for auto-hiding the whole top bar, with top-edge hover reveal.
@@ -1871,15 +1875,31 @@ const JUST_WRITE_MINUTES = 30;
 let justWriteActive    = false;
 let justWriteWordStart = 0;
 let justWriteTabId     = null;
+let justWriteUntil     = 0;
+let justWriteTimer     = null;
+
+function scheduleJustWriteExpiry(){
+  clearTimeout(justWriteTimer);
+  justWriteTimer=null;
+  if(!justWriteActive)return;
+  justWriteTimer=setTimeout(()=>{
+    justWriteTimer=null;
+    if(!justWriteActive)return;
+    if(Date.now()>=justWriteUntil)deactivateJustWrite(null,false);
+    else scheduleJustWriteExpiry();
+  },Math.max(0,Math.min(2000,justWriteUntil-Date.now())));
+}
 
 function activateJustWrite() {
   const until = Date.now() + JUST_WRITE_MINUTES * 60 * 1000;
+  justWriteUntil=until;
   justWriteActive    = true;
   justWriteWordStart = editor.value.trim() === '' ? 0 : editor.value.trim().split(/\s+/).length;
   justWriteTabId     = activeTabId;
-  localStorage.setItem(JUST_WRITE_KEY, JSON.stringify({
+  try{localStorage.setItem(JUST_WRITE_KEY, JSON.stringify({
     until, tabId: justWriteTabId, wordStart: justWriteWordStart
-  }));
+  }));}catch(_){}
+  scheduleJustWriteExpiry();
   document.body.classList.add('just-write');
   document.getElementById('theme-select').disabled = true;
   ['color-bg','color-text','color-accent','hex-bg','hex-text','hex-accent'].forEach(id => {
@@ -1890,9 +1910,11 @@ function activateJustWrite() {
 }
 
 function deactivateJustWrite(msg, force) {
-  localStorage.removeItem(JUST_WRITE_KEY);
+  try{localStorage.removeItem(JUST_WRITE_KEY);}catch(_){}
   justWriteActive = false;
   justWriteTabId  = null;
+  justWriteUntil=0;
+  clearTimeout(justWriteTimer);justWriteTimer=null;
   document.body.classList.remove('just-write');
   document.getElementById('theme-select').disabled = false;
   ['color-bg','color-text','color-accent','hex-bg','hex-text','hex-accent'].forEach(id => {
@@ -1912,13 +1934,14 @@ function deactivateJustWrite(msg, force) {
 
 function checkJustWrite() {
   // Clean up legacy key from pre-v1.5.3
-  localStorage.removeItem('leaf-just-write-until');
   try {
+    localStorage.removeItem('leaf-just-write-until');
     const raw = localStorage.getItem(JUST_WRITE_KEY);
     if (!raw) return;
     const state = JSON.parse(raw);
-    const until = state.until || 0;
-    if (until > Date.now()) {
+    const until = state.until;
+    if (Number.isFinite(until) && until > Date.now()) {
+      justWriteUntil=until;
       justWriteActive    = true;
       justWriteWordStart = typeof state.wordStart === 'number' ? state.wordStart : 0;
       justWriteTabId     = state.tabId != null ? state.tabId : activeTabId;
@@ -1931,33 +1954,16 @@ function checkJustWrite() {
       localStorage.removeItem(JUST_WRITE_KEY);
     }
   } catch(e) {
-    localStorage.removeItem(JUST_WRITE_KEY);
+    try{localStorage.removeItem(JUST_WRITE_KEY);}catch(_){}
   }
-  // Check expiry every 2 seconds
-  setTimeout(function tick() {
-    if (!justWriteActive) return;
-    try {
-      const raw = localStorage.getItem(JUST_WRITE_KEY);
-      const until = raw ? (JSON.parse(raw).until || 0) : 0;
-      if (Date.now() >= until) deactivateJustWrite(null, false);
-      else setTimeout(tick, 2000);
-    } catch(e) {
-      deactivateJustWrite(null, false);
-    }
-  }, 2000);
+  scheduleJustWriteExpiry();
 }
 
 // Check word count for early release — only counts on the tab Just Write started on
 function checkJustWriteRelease(words) {
   if (!justWriteActive) return;
-  // Check timer expiry on every call — catches cases where setTimeout was throttled
-  try {
-    const raw = localStorage.getItem(JUST_WRITE_KEY);
-    const until = raw ? (JSON.parse(raw).until || 0) : 0;
-    if (Date.now() >= until) { deactivateJustWrite(null, false); return; }
-  } catch(e) {
-    deactivateJustWrite(null, false); return;
-  }
+  // Check timer expiry on every call — catches cases where setTimeout was throttled.
+  if(Date.now()>=justWriteUntil){deactivateJustWrite(null,false);return;}
   if (activeTabId !== justWriteTabId) return;
   const wordsWritten = words - justWriteWordStart;
   if (wordsWritten >= JUST_WRITE_WORDS) {
@@ -2069,23 +2075,47 @@ function parseMarkdown(md) {
 function renderPreview() { preview.innerHTML = parseMarkdown(editor.value); }
 
 // ── Mode ─────────────────────────────────────────────────
-// ── Global scroll position ────────────────────────────────
-// One shared scroll percentage, updated on scroll in any view.
-// Applied when switching modes so all views stay in sync.
-let globalScrollPct = 0;
+// ── Document-owned scroll positions ──────────────────────
+// Editor and Preview share a proportion only when synchronization is enabled.
 
+function scrollExtent(node){
+  const max=node.scrollHeight-node.clientHeight;
+  return Number.isFinite(max)?Math.max(0,max):0;
+}
+function scrollFraction(node){
+  const max=scrollExtent(node);
+  return max>0&&Number.isFinite(node.scrollTop)?Math.max(0,Math.min(1,node.scrollTop/max)):0;
+}
 function getScrollPct(editorEl, editorScrollEl) {
-  if (editorEl.scrollHeight > editorEl.clientHeight)
-    return editorEl.scrollTop / (editorEl.scrollHeight - editorEl.clientHeight);
-  if (editorScrollEl.scrollHeight > editorScrollEl.clientHeight)
-    return editorScrollEl.scrollTop / (editorScrollEl.scrollHeight - editorScrollEl.clientHeight);
-  return 0;
+  return scrollFraction(scrollExtent(editorEl)>0?editorEl:editorScrollEl);
 }
 
+// Scroll events are asynchronous and may be coalesced. Record the actual
+// clamped destination, not a time-based lock that blocks a user's next gesture.
+const documentScrollWrites=new WeakMap();
+function writeDocumentScroll(el,top){
+  if(!Number.isFinite(top))return;
+  const before=el.scrollTop;
+  el.scrollTop=top;
+  if(el.scrollTop!==before)documentScrollWrites.set(el,el.scrollTop);
+}
+function consumeDocumentScrollWrite(el){
+  if(!documentScrollWrites.has(el))return false;
+  const expected=documentScrollWrites.get(el);
+  documentScrollWrites.delete(el);
+  return Math.abs(el.scrollTop-expected)<1;
+}
 function applyScrollPct(el, pct, valid=()=>true) {
   if(!valid())return;
-  const max=el.scrollHeight-el.clientHeight;
-  if(max>0&&Number.isFinite(pct))el.scrollTop=Math.max(0,Math.min(1,pct))*max;
+  const max=scrollExtent(el);
+  if(Number.isFinite(pct))writeDocumentScroll(el,Math.max(0,Math.min(1,pct))*max);
+}
+function modeScrollPositions(position,previousMode,synced,lastPane){
+  const editorPct=position?.pct??position?.previewPct??0;
+  const previewPct=position?.previewPct??editorPct;
+  if(!synced)return {editorPct,previewPct};
+  const pct=previousMode==='preview'||(previousMode==='split'&&lastPane==='preview')?previewPct:editorPct;
+  return {editorPct:pct,previewPct:pct};
 }
 function makeDocumentScrollGuard(revision,tab,mode){
   return ()=>documentScrollRevision===revision&&getActiveTab()===tab&&currentMode===mode;
@@ -2097,16 +2127,14 @@ function setMode(mode) {
   const scroll = document.getElementById('editor-scroll');
   const editorEl = document.getElementById('editor');
 
-  // Save current scroll position before switching
-  if (currentMode === 'write') {
-    globalScrollPct = getScrollPct(editorEl, scroll);
-  } else if (currentMode === 'preview' || currentMode === 'split') {
-    const max = preview.scrollHeight - preview.clientHeight;
-    if (max > 0) globalScrollPct = preview.scrollTop / max;
-  }
-
+  // Finalize IME before hiding the shared textarea.
+  if(mode==='preview'&&currentMode!=='preview'&&typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+  // Keep the editor and preview independent when scroll synchronization is off.
+  rememberDocumentSplitPosition();
+  const positions=modeScrollPositions(documentSplitPositions.get(activeTabId),currentMode,scrollSynced,lastScrolledPane);
+  if(currentMode!=='split')lastScrolledPane=currentMode==='preview'?'preview':'editor';
   currentMode = mode;
-  const revision=++documentScrollRevision,tab=getActiveTab(),pct=globalScrollPct;
+  const revision=++documentScrollRevision,tab=getActiveTab();
   const valid=makeDocumentScrollGuard(revision,tab,mode);
   document.getElementById('mode-select').value = mode;
 
@@ -2131,8 +2159,11 @@ function setMode(mode) {
   renderDocumentSplits();
   const restore=()=>{
     if(!valid())return;
-    if(mode!=='preview'){applyScrollPct(editorEl,pct,valid);applyScrollPct(scroll,pct,valid);}
-    if(mode!=='write')applyScrollPct(preview,pct,valid);
+    if(mode!=='preview'){
+      const target=editorEl.scrollHeight>editorEl.clientHeight?editorEl:scroll;
+      applyScrollPct(target,positions.editorPct,valid);
+    }
+    if(mode!=='write')applyScrollPct(preview,positions.previewPct,valid);
   };
   restore();
   // No long-lived interval that can scroll a different document after switching.
@@ -2147,94 +2178,43 @@ document.getElementById('mode-select').addEventListener('change', function() {
 let scrollSynced = true;
 let lastScrolledPane = 'editor';
 
+// Ignore only the scroll events caused by our own writes. A genuine gesture
+// on either pane immediately takes ownership, even within the same frame.
 (function() {
-  const editorScrollEl = document.getElementById('editor-scroll');
-  const previewEl      = document.getElementById('preview');
-  const editorEl       = document.getElementById('editor');
-  let syncSource = null; // which element triggered the current sync
-
-  let syncClearTimer = null;
-
-  function clearSyncSource() {
-    syncClearTimer = null;
-    syncSource = null;
+  const editorScrollEl=document.getElementById('editor-scroll');
+  const previewEl=document.getElementById('preview');
+  const editorEl=document.getElementById('editor');
+  const editorTarget=()=>editorEl.scrollHeight>editorEl.clientHeight?editorEl:editorScrollEl;
+  function onEditorScroll(source){
+    if(consumeDocumentScrollWrite(source)||currentMode==='preview'||source!==editorTarget()||source.scrollHeight<=source.clientHeight)return;
+    documentScrollRevision++;
+    if(currentMode!=='split')return;
+    lastScrolledPane='editor';
+    if(scrollSynced)applyScrollPct(previewEl,getScrollPct(editorEl,editorScrollEl));
   }
+  editorScrollEl.addEventListener('scroll',()=>onEditorScroll(editorScrollEl),{passive:true});
+  editorEl.addEventListener('scroll',()=>onEditorScroll(editorEl),{passive:true});
+  previewEl.addEventListener('scroll',()=>{
+    if(consumeDocumentScrollWrite(previewEl)||currentMode==='write'||previewEl.scrollHeight<=previewEl.clientHeight)return;
+    documentScrollRevision++;
+    if(currentMode!=='split')return;
+    lastScrolledPane='preview';
+    if(scrollSynced)applyScrollPct(editorTarget(),scrollFraction(previewEl));
+  },{passive:true});
 
-  function scheduleClear() {
-    if (syncClearTimer) clearTimeout(syncClearTimer);
-    syncClearTimer = setTimeout(clearSyncSource, 50);
-  }
-
-  function syncToPreview(source) {
-    if (syncSource && syncSource !== source) return;
-    syncSource = source;
-    const pct = source.scrollTop / Math.max(1, source.scrollHeight - source.clientHeight);
-    previewEl.scrollTop = pct * Math.max(1, previewEl.scrollHeight - previewEl.clientHeight);
-    scheduleClear();
-  }
-
-  function syncToEditor(source) {
-    if (syncSource && syncSource !== source) return;
-    syncSource = source;
-    const pct = source.scrollTop / Math.max(1, source.scrollHeight - source.clientHeight);
-    const target = editorEl.scrollHeight > editorEl.clientHeight ? editorEl : editorScrollEl;
-    target.scrollTop = pct * Math.max(1, target.scrollHeight - target.clientHeight);
-    scheduleClear();
-  }
-
-  editorScrollEl.addEventListener('scroll', () => {
-    const max = editorScrollEl.scrollHeight - editorScrollEl.clientHeight;
-    if (max > 0) globalScrollPct = editorScrollEl.scrollTop / max;
-    if (currentMode !== 'split') return;
-    lastScrolledPane = 'editor';
-    if (scrollSynced && syncSource !== editorScrollEl) syncToPreview(editorScrollEl);
-  }, { passive: true });
-
-  editorEl.addEventListener('scroll', () => {
-    if (currentMode === 'write' || currentMode === 'split') {
-      const max = editorEl.scrollHeight - editorEl.clientHeight;
-      if (max > 0) globalScrollPct = editorEl.scrollTop / max;
+  document.getElementById('btn-sync-scroll').addEventListener('click',()=>{
+    scrollSynced=!scrollSynced;
+    // Invalidate a mode transition's pending animation-frame restoration.
+    documentScrollRevision++;
+    updateSyncIcon();
+    if(scrollSynced&&currentMode==='split'){
+      if(lastScrolledPane==='preview'&&previewEl.scrollHeight>previewEl.clientHeight)
+        applyScrollPct(editorTarget(),scrollFraction(previewEl));
+      else applyScrollPct(previewEl,getScrollPct(editorEl,editorScrollEl));
     }
-    if (currentMode !== 'split') return;
-    lastScrolledPane = 'editor';
-    if (scrollSynced && syncSource !== editorEl) syncToPreview(editorEl);
-  }, { passive: true });
-
-  previewEl.addEventListener('scroll', () => {
-    if (currentMode === 'preview' || currentMode === 'split') {
-      const max = previewEl.scrollHeight - previewEl.clientHeight;
-      if (max > 0) globalScrollPct = previewEl.scrollTop / max;
-    }
-    if (currentMode !== 'split') return;
-    lastScrolledPane = 'preview';
-    if (scrollSynced && syncSource !== previewEl) syncToEditor(previewEl);
-  }, { passive: true });
+    saveSettings();
+  });
 })();
-
-// Sync toggle button
-document.getElementById('btn-sync-scroll').addEventListener('click', () => {
-  scrollSynced = !scrollSynced;
-  const btn = document.getElementById('btn-sync-scroll');
-  btn.textContent = scrollSynced ? '⇅' : '↕';
-  btn.classList.toggle('synced', scrollSynced);
-  if (scrollSynced) {
-    const editorScrollEl = document.getElementById('editor-scroll');
-    const editorEl = document.getElementById('editor');
-    const previewEl = document.getElementById('preview');
-    if (lastScrolledPane === 'preview') {
-      // Preview was last scrolled — sync editor to preview
-      const pct = previewEl.scrollTop / Math.max(1, previewEl.scrollHeight - previewEl.clientHeight);
-      editorScrollEl.scrollTop = pct * Math.max(1, editorScrollEl.scrollHeight - editorScrollEl.clientHeight);
-      editorEl.scrollTop = pct * Math.max(1, editorEl.scrollHeight - editorEl.clientHeight);
-    } else {
-      // Editor was last scrolled — sync preview to editor
-      const source = editorEl.scrollTop > 0 ? editorEl : editorScrollEl;
-      const pct = source.scrollTop / Math.max(1, source.scrollHeight - source.clientHeight);
-      previewEl.scrollTop = pct * Math.max(1, previewEl.scrollHeight - previewEl.clientHeight);
-    }
-  }
-  saveSettings();
-});
 
 function updateSyncIcon() {
   const btn = document.getElementById('btn-sync-scroll');
@@ -2298,7 +2278,6 @@ document.getElementById('editor').addEventListener('keydown', resetIdleTimer);
 resetIdleTimer();
 
 // ── Just Write activation ─────────────────────────────────
-checkJustWrite();
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'J') {
     e.preventDefault();
@@ -2355,13 +2334,44 @@ function updateCursor() {
 // ── Save / Open ───────────────────────────────────────────
 // File System Access API handle — persists for the session
 let fileHandle = null;
+let webSaveInProgress=false,webOpenInProgress=false;
+
+// A native file handle is a file identity, not merely a JavaScript object.
+// Never allow independently editable tabs to write the same file silently.
+async function findWebHandleOwner(handle,excluded){
+  if(!handle)return null;
+  for(const tab of tabs.slice()){
+    if(tab===excluded||!tab.handle)continue;
+    const candidate=tab.handle;
+    const same=candidate===handle||
+      (typeof handle.isSameEntry==='function'&&await handle.isSameEntry(candidate));
+    if(same&&tabs.includes(tab)&&tab.handle===candidate)return tab;
+  }
+  return null;
+}
+async function webSaveTargetAvailable(handle,owner){
+  try{
+    if(await findWebHandleOwner(handle,owner)){
+      workspaceNotice('This file is already open in another document. Choose a different Save As destination.');
+      return false;
+    }
+    return tabs.includes(owner);
+  }catch(_){
+    workspaceNotice('Could not verify the file identity. Your draft was retained; retry saving.');
+    return false;
+  }
+}
 
 // File writes can await a picker. Complete the save for the ORIGINAL document,
 // not whichever tab happens to be active when the promise resolves.
 function finishDocumentSave(tabId, savedText, handle, filename, originatingTab = null) {
   const tab = tabs.find(item => item.id === tabId);
   if (!tab || (originatingTab && tab !== originatingTab)) return;
+  // A save completion is another document snapshot boundary. Capture edits
+  // before replacing the saved baseline, even if input notification is late.
+  if(tabId===activeTabId&&!editor.readOnly&&editor.value!==tab.content)recordDocumentEdit();
   tab.webOpened = true;
+  if(typeof rememberSavedDocumentText==='function')rememberSavedDocumentText(tab,savedText);
   tab.handle = handle;
   tab.name = filename;
   if (tabId === activeTabId) {
@@ -2388,46 +2398,132 @@ async function saveFile() {
   const originatingTab=getActiveTab();
   if(!originatingTab||originatingTab.readonly)return false;
   // Do not race overlapping writes or file pickers for a single document.
-  if(originatingTab.webSavePending){workspaceNotice('This document is already being saved.');return false;}
+  if(webSaveInProgress||originatingTab.webSavePending){workspaceNotice('A document is already being saved.');return false;}
+  if(webOpenInProgress){workspaceNotice('A file is being opened. Retry saving after it finishes.');return false;}
+  if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+  if(typeof saveActiveTabState==='function')saveActiveTabState();
+  webSaveInProgress=true;
   originatingTab.webSavePending=true;
   try{
   const tabId = activeTabId;
   const filename = document.getElementById('filename-input').value || 'untitled.txt';
   const contents = editor.value;
-  const blob = new Blob([contents], {type:'text/plain;charset=utf-8'});
+  // Blob replaces lone UTF-16 surrogates with U+FFFD. Never silently report
+  // a successful save of a different text body.
+  if(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(contents)){
+    workspaceNotice('The document contains an incomplete Unicode character. Correct it before saving.');
+    return false;
+  }
+  const diskText=originatingTab.webEol==='crlf'?contents.replace(/\n/g,'\r\n'):
+    originatingTab.webEol==='cr'?contents.replace(/\n/g,'\r'):contents;
+  const blob = new Blob([diskText], {type:'text/plain;charset=utf-8'});
   const previousHandle = fileHandle;
 
-  if (previousHandle) {
-    try {
-      const writable = await previousHandle.createWritable();
-      await writable.write(blob);
-      await writable.close();
-      finishDocumentSave(tabId, contents, previousHandle, previousHandle.name || filename, originatingTab);
-      return true;
-    } catch (error) {
-      // Lost file permission; fall back to Save As.
-      if(!tabs.includes(originatingTab))return false;
-      if(originatingTab.handle===previousHandle)originatingTab.handle=null;
-      if (getActiveTab()===originatingTab && fileHandle===previousHandle) fileHandle = null;
+  // The per-page flag is not sufficient: two Leaf windows can stage writes
+  // to the same file and both pass the revision check before either closes.
+  // Serialize filesystem writes across this origin, failing closed if the
+  // browser cannot provide a lock. Keep pickers outside the lock.
+  async function withWriteLock(write){
+    const manager=window.navigator?.locks;
+    if(typeof manager?.request!=='function'){
+      workspaceNotice('Safe file locking is unavailable in this browser. Export your draft as a separate copy.');
+      return false;
+    }
+    try{
+      return await manager.request('leaf-document-write-v1',{mode:'exclusive',ifAvailable:true},async lock=>{
+        if(!lock){workspaceNotice('Another Leaf window is saving a file. Retry after it finishes.');return false;}
+        if(!tabs.includes(originatingTab))return false;
+        return await write();
+      });
+    }catch(_){
+      workspaceNotice('Safe file locking failed. Your draft is retained.');
+      return false;
     }
   }
 
+  if (previousHandle) return await withWriteLock(async()=>{
+    if(!await webSaveTargetAvailable(previousHandle,originatingTab))return false;
+    let writable;
+    try {
+      // Compare exact bytes, not normalized textarea text. A changed disk file
+      // must never be overwritten by a stale tab. Keep the handle on failure.
+      const current=new Uint8Array(await (await previousHandle.getFile()).arrayBuffer());
+      const expected=originatingTab.webDiskBytes;
+      if(!expected||current.length!==expected.length||current.some((byte,i)=>byte!==expected[i])){
+        workspaceNotice('The original file changed or cannot be verified. Your draft is intact; export a separate copy.');
+        return false;
+      }
+      if(typeof originatingTab.savedText==='string'&&contents===originatingTab.savedText){
+        finishDocumentSave(tabId,contents,previousHandle,previousHandle.name||filename,originatingTab);
+        return true;
+      }
+      writable = await previousHandle.createWritable({mode:'exclusive'});
+      await writable.write(blob);
+      // Writes are staged until close; check while the original is intact.
+      const latest=new Uint8Array(await (await previousHandle.getFile()).arrayBuffer());
+      if(latest.length!==expected.length||latest.some((byte,i)=>byte!==expected[i])){
+        await writable.abort();
+        workspaceNotice('The original file changed during saving. Your draft is intact; export a separate copy.');
+        return false;
+      }
+      await writable.close();
+      const written=new Uint8Array(await blob.arrayBuffer());
+      const verified=new Uint8Array(await (await previousHandle.getFile()).arrayBuffer());
+      if(verified.length!==written.length||verified.some((byte,i)=>byte!==written[i])){
+        workspaceNotice('File changed after saving. Your draft is retained; verify the destination.');
+        return false;
+      }
+      originatingTab.webDiskBytes=written;
+      finishDocumentSave(tabId, contents, previousHandle, previousHandle.name || filename, originatingTab);
+      return true;
+    } catch (error) {
+      try{await writable?.abort();}catch(_){}
+      workspaceNotice('File saving failed. Your document is still open; retry or export a separate copy.');
+      return false;
+    }
+  });
+
   if(!tabs.includes(originatingTab))return false;
   if ('showSaveFilePicker' in window) {
+    let writable;
     try {
       const handle = await window.showSaveFilePicker({
         suggestedName: filename,
         types: [{description:'Text files',accept:{'text/plain':['.txt','.md']}}]
       });
-      if(!tabs.includes(originatingTab))return false;
-      const writable = await handle.createWritable();
+      return await withWriteLock(async()=>{
+      if(!await webSaveTargetAvailable(handle,originatingTab))return false;
+      const expected=new Uint8Array(await (await handle.getFile()).arrayBuffer());
+      try{
+      writable = await handle.createWritable({mode:'exclusive'});
       await writable.write(blob);
+      const latest=new Uint8Array(await (await handle.getFile()).arrayBuffer());
+      if(latest.length!==expected.length||latest.some((byte,i)=>byte!==expected[i])){
+        await writable.abort();
+        workspaceNotice('The selected file changed during saving. Your draft is intact; choose another destination.');
+        return false;
+      }
       await writable.close();
+      const written=new Uint8Array(await blob.arrayBuffer());
+      const verified=new Uint8Array(await (await handle.getFile()).arrayBuffer());
+      if(verified.length!==written.length||verified.some((byte,i)=>byte!==written[i])){
+        workspaceNotice('File changed after saving. Your draft is retained; verify the destination.');
+        return false;
+      }
+      originatingTab.webDiskBytes=written;
       finishDocumentSave(tabId, contents, handle, handle.name || filename, originatingTab);
       return true;
+      }catch(error){
+        try{await writable?.abort();}catch(_){}
+        workspaceNotice('File saving failed. Your draft is retained.');
+        return false;
+      }
+      });
     } catch (error) {
-      // Cancelling Save As is not equivalent to saving the document.
-      if (error.name === 'AbortError') return false;
+      try{await writable?.abort();}catch(_){}
+      // A failed/cancelled picker or write is not a successful download.
+      if(error.name!=='AbortError')workspaceNotice('File saving failed. Your draft is retained.');
+      return false;
     }
   }
 
@@ -2438,39 +2534,63 @@ async function saveFile() {
   link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(objectUrl), 3000);
-  finishDocumentSave(tabId, contents, null, filename, originatingTab);
-  return true;
-  }finally{originatingTab.webSavePending=false;}
+  // A browser download cannot report whether the destination was actually
+  // written, cancelled, or blocked. Never authorize a subsequent tab close.
+  workspaceNotice('Download requested. Verify the downloaded file before discarding this draft; Leaf cannot confirm the write.');
+  return false;
+  }finally{originatingTab.webSavePending=false;webSaveInProgress=false;}
 }
 
 // When opening a file, try to get a file handle so we can save back to it
 function showWebDocument(name,text,handle){
+  // Commit an active IME and reconcile late input before deciding whether
+  // its blank tab is reusable. An unsaved deletion also owns a document.
+  if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+  if(typeof saveActiveTabState==='function')saveActiveTabState();
   const active=getActiveTab();
   // Never reuse an empty file, readonly help, or a dirty blank draft.
-  if(!active||active.readonly||active.handle||active.webOpened||active.name!=='untitled.txt'||isDirty||editor.value!=='')newTab();
+  if(!active||active.readonly||active.webSavePending||active.handle||active.webOpened||active.name!=='untitled.txt'||isDirty||editor.value!=='')newTab();
   const tab=getActiveTab();
   if(typeof documentScrollRevision!=='undefined')documentScrollRevision++;
+  // Match textarea's newline representation before creating a document baseline.
+  const withoutPairs=text.replace(/\r\n/g,'');
+  tab.webEol=text.includes('\r\n')&&!/[\r\n]/.test(withoutPairs)?'crlf':
+    text.includes('\r')&&!text.includes('\n')?'cr':'lf';
+  text=text.replace(/\r\n?/g,'\n');
   tab.name=name;tab.content=text;tab.handle=handle;tab.dirty=false;tab.readonly=false;tab.webOpened=true;
   editor.value=text;editor.readOnly=false;
+  if(typeof resetDocumentEditHistory==='function')resetDocumentEditHistory(tab);
   documentSplitPositions.delete(tab.id);
-  restoreDocumentSplitPosition(editor,null);
   document.getElementById('filename-input').value=name;
   fileHandle=handle;seedMilestones(text.trim()?text.trim().split(/\s+/).length:0);
-  markClean();updateStats();updateCursor();updateSelection();
+  markClean();updateStats();
   if(currentMode!=='write')renderPreview();
   renderTabs();
+  restoreActiveDocumentPosition(null);
+  updateCursor();updateSelection();
 }
 async function openFileWithHandle() {
   if('showOpenFilePicker' in window){
+    if(webSaveInProgress||webOpenInProgress){workspaceNotice('A file operation is in progress. Retry opening after it finishes.');return true;}
+    webOpenInProgress=true;
     try{
       const [handle]=await window.showOpenFilePicker({
         types:[{description:'Text files',accept:{'text/plain':['.txt','.md']}}]
       });
       // Finish all asynchronous reads before selecting or mutating a tab.
-      const file=await handle.getFile(),text=await file.text();
+      const file=await handle.getFile(),bytes=new Uint8Array(await file.arrayBuffer());
+      const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+      if(webSaveInProgress){workspaceNotice('A document is being saved. Retry opening after it finishes.');return true;}
+      const existing=await findWebHandleOwner(handle,null);
+      if(existing){switchTab(existing.id);return true;}
+      if(webSaveInProgress){workspaceNotice('A document is being saved. Retry opening after it finishes.');return true;}
       showWebDocument(file.name,text,handle);
+      getActiveTab().webDiskBytes=bytes;
       return true;
-    }catch(e){if(e.name==='AbortError')return true;return false;}
+    }catch(e){
+      if(e.name!=='AbortError')workspaceNotice('File could not be opened safely. Check that it is UTF-8 text and retry.');
+      return true;
+    }finally{webOpenInProgress=false;}
   }
   return false;
 }
@@ -2548,6 +2668,8 @@ function makeMarkdownZip(entries) {
 
   for (const entry of entries) {
     const name = encoder.encode(entry.name);
+    if(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(entry.content))
+      throw new Error('Document contains an incomplete Unicode character: '+entry.name);
     const data = encoder.encode(entry.content);
     if (name.length > 65535 || data.length > 0xffffffff) throw new Error('Document exceeds ZIP limits.');
     const crc = zipCrc32(data);
@@ -2621,19 +2743,29 @@ document.getElementById('btn-export-all').addEventListener('click', exportAllMar
 
 document.getElementById('btn-save').addEventListener('click', saveFile);
 
-document.getElementById('file-open').addEventListener('change', e => {
+document.getElementById('file-open').addEventListener('change', async e => {
   const file = e.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = ev => showWebDocument(file.name,ev.target.result,null);
-  reader.readAsText(file);
   e.target.value = '';
+  if (!file) return;
+  if(webSaveInProgress||webOpenInProgress){workspaceNotice('A file operation is in progress. Retry opening after it finishes.');return;}
+  webOpenInProgress=true;
+  try {
+    const bytes=await file.arrayBuffer();
+    const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+    showWebDocument(file.name,text,null);
+  }catch(_){
+    workspaceNotice('File could not be opened safely. Check that it is UTF-8 text and retry.');
+  }finally{webOpenInProgress=false;}
 });
 
-document.getElementById('btn-open').addEventListener('click', () => {
+function chooseDocument(){
   if (window.leafDesktop) return window.leafDesktop.open();
+  if(webSaveInProgress||webOpenInProgress){workspaceNotice('A file operation is in progress. Retry opening after it finishes.');return;}
+  // Use real file identity where supported; the input fallback is a detached copy.
+  if('showOpenFilePicker' in window&&window.isSecureContext)return openFileWithHandle();
   document.getElementById('file-open').click();
-});
+}
+document.getElementById('btn-open').addEventListener('click',chooseDocument);
 
 // ── Theme ─────────────────────────────────────────────────
 
@@ -2682,9 +2814,10 @@ document.getElementById('theme-select').addEventListener('change', function() {
   if (val === 'black' && document.documentElement.dataset.lastTheme !== 'black') {
     const mono = "'iAWriterMonoS', monospace";
     const select = document.getElementById('settings-font-select');
-    select.value = mono;
-    document.documentElement.style.setProperty('--editor-font', mono);
-    document.documentElement.style.setProperty('--editor-weight', '700');
+    if(!nativeFontFamily(select.value)){
+      select.value = mono;
+      applyDocumentTypography({'--editor-font':mono,'--editor-weight':'700'});
+    }
   }
   document.documentElement.dataset.lastTheme = val;
   if (val !== 'terminal') document.body.classList.remove('amber-crt');
@@ -2751,9 +2884,7 @@ function blendHex(f,b,t){const[r1,g1,b1]=hexToRgb(f);const[r2,g2,b2]=hexToRgb(b)
 
 // ── Font / Size ───────────────────────────────────────────
 document.getElementById('settings-font-select').addEventListener('change', function() {
-  document.documentElement.style.setProperty('--editor-font', this.value);
-  const weight = editorFontWeight(this.value);
-  document.documentElement.style.setProperty('--editor-weight', weight);
+  applyDocumentTypography({'--editor-font':this.value,'--editor-weight':editorFontWeight(this.value)});
   saveSettings();
 });
 // Exact committed font size, independent of any unsaved text entry.
@@ -2768,7 +2899,8 @@ function applyFontSize(value, persist = true) {
   const size = parseFontSize(value);
   if (size === null) return false;
   appliedFontSize = size;
-  document.documentElement.style.setProperty('--font-size', size + 'px');
+  if(typeof applyDocumentTypography==='function')applyDocumentTypography({'--font-size':size+'px'});
+  else document.documentElement.style.setProperty('--font-size', size + 'px');
   const input = document.getElementById('settings-font-size-input');
   input.value = String(size);
   input.removeAttribute('aria-invalid');
@@ -2841,7 +2973,8 @@ function applyUiFontSize(value, persist = true) {
   const size = parseFontSize(value);
   if (size === null) return false;
   appliedUiFontSize = size;
-  document.documentElement.style.setProperty('--ui-font-size', size + 'px');
+  if(typeof applyDocumentTypography==='function')applyDocumentTypography({'--ui-font-size':size+'px'});
+  else document.documentElement.style.setProperty('--ui-font-size', size + 'px');
   const input = document.getElementById('settings-ui-font-size-input');
   input.value = String(size);
   input.removeAttribute('aria-invalid');
@@ -2870,20 +3003,206 @@ document.getElementById('settings-ui-font-size-input').addEventListener('input',
 });
 document.getElementById('settings-ui-font-size-slider').addEventListener('input', e => applyUiFontSize(e.target.value));
 document.getElementById('settings-ui-font-select').addEventListener('change', e => {
-  document.documentElement.style.setProperty('--ui-font', e.target.value);
+  applyDocumentTypography({'--ui-font':e.target.value});
   saveSettings();
 });
+
+// ── Document-owned undo/redo ────────────────────────────
+// A shared textarea displays different documents. The WebView's undo stack
+// must never replay an edit belonging to a different document.
+const DOCUMENT_HISTORY_LIMIT=128,DOCUMENT_HISTORY_CHARS=1024*1024;
+const documentEditHistories=new WeakMap();
+let documentComposition=null;
+// Keep a weak owner marker after blur/compositionend. Some WebViews deliver
+// a final insertFromComposition after compositionend and after a tab switch.
+let retiredDocumentComposition=null;
+function rememberSavedDocumentText(tab,text){if(tab)tab.savedText=text;}
+function documentTextIsDirty(tab,text){return typeof tab.savedText!=='string'||tab.savedText!==text;}
+function historySelection(node){
+  return {start:node.selectionStart,end:node.selectionEnd,direction:node.selectionDirection||'none',
+    scroll:node.scrollTop||0,left:node.scrollLeft||0};
+}
+function makeDocumentEditHistory(text,position){
+  return {text,position,undo:[],redo:[],cost:0};
+}
+function documentEditDelta(before,after,beforePosition,afterPosition){
+  if(before===after)return null;
+  let start=0,end=0,limit=Math.min(before.length,after.length);
+  const hint=Math.min(limit,Math.max(0,beforePosition?.start||0));
+  if(hint&&before.startsWith(after.slice(0,hint)))start=hint;
+  while(start<limit&&before.charCodeAt(start)===after.charCodeAt(start))start++;
+  limit-=start;
+  const tail=Math.min(limit,Math.max(0,before.length-(beforePosition?.end??before.length)));
+  if(tail&&after.endsWith(before.slice(before.length-tail)))end=tail;
+  while(end<limit&&before.charCodeAt(before.length-1-end)===after.charCodeAt(after.length-1-end))end++;
+  const removedLength=before.length-start-end,insertedLength=after.length-start-end;
+  if(removedLength+insertedLength>DOCUMENT_HISTORY_CHARS)return {oversized:true};
+  // Copy the changed fragments, not views backed by the entire document.
+  const copy=value=>Array.from(value).join('');
+  return {start,removed:copy(before.slice(start,before.length-end)),inserted:copy(after.slice(start,after.length-end)),
+    before:beforePosition,after:afterPosition};
+}
+function documentEditCost(edit){return edit.removed.length+edit.inserted.length;}
+function pushDocumentEdit(history,text,position){
+  const edit=documentEditDelta(history.text,text,history.position,position);
+  history.text=text;history.position=position;
+  if(!edit)return false;
+  history.cost-=history.redo.reduce((sum,item)=>sum+documentEditCost(item),0);
+  history.redo=[];
+  if(edit.oversized){
+    // Crossing this boundary must not leave older incompatible edits usable.
+    history.undo=[];history.cost=0;return true;
+  }
+  const cost=documentEditCost(edit);
+  history.undo.push(edit);history.cost+=cost;
+  while(history.undo.length>DOCUMENT_HISTORY_LIMIT||history.cost>DOCUMENT_HISTORY_CHARS)
+    history.cost-=documentEditCost(history.undo.shift());
+  return true;
+}
+function stepDocumentEdit(history,redo){
+  const from=redo?history.redo:history.undo,to=redo?history.undo:history.redo;
+  const edit=from[from.length-1];if(!edit)return false;
+  const expected=redo?edit.removed:edit.inserted,replacement=redo?edit.inserted:edit.removed;
+  if(edit.start<0||edit.start+expected.length>history.text.length||history.text.slice(edit.start,edit.start+expected.length)!==expected){
+    history.undo=[];history.redo=[];history.cost=0;return false;
+  }
+  from.pop();to.push(edit);
+  history.text=history.text.slice(0,edit.start)+replacement+history.text.slice(edit.start+expected.length);
+  history.position=redo?edit.after:edit.before;
+  return true;
+}
+function resetDocumentEditHistory(tab){
+  if(tab)documentEditHistories.delete(tab);
+  if(documentComposition?.owner===tab||retiredDocumentComposition?.has(tab)){
+    documentComposition=null;
+    // In-place replacement is a new editing context even when tab identity
+    // stays the same. Reject late composition events until a new IME starts.
+    retiredDocumentComposition=new WeakSet();
+  }
+}
+function prepareDocumentEdit(){
+  const tab=getActiveTab();if(!tab||editor.readOnly)return null;
+  const position=historySelection(editor);
+  if(!tab.dirty&&typeof tab.savedText!=='string')rememberSavedDocumentText(tab,tab.content);
+  let history=documentEditHistories.get(tab);
+  if(documentComposition?.owner===tab&&!documentComposition.committed&&history)return history;
+  if(!history){
+    history=makeDocumentEditHistory(tab.content,position);documentEditHistories.set(tab,history);
+  }
+  // An unreported mutation is an edit, not a reason to erase all Undo/Redo.
+  if(history.text!==editor.value)pushDocumentEdit(history,editor.value,position);
+  else history.position=position;
+  return history;
+}
+function recordDocumentEdit(){
+  const tab=getActiveTab();if(!tab||editor.readOnly)return;
+  if(!tab.dirty&&typeof tab.savedText!=='string')rememberSavedDocumentText(tab,tab.content);
+  let history=documentEditHistories.get(tab);
+  if(!history){
+    const previous=typeof tab.content==='string'?tab.content:'';
+    const position={start:0,end:0,direction:'none',scroll:0,left:0};
+    history=makeDocumentEditHistory(previous,position);documentEditHistories.set(tab,history);
+  }
+  if(documentComposition?.owner===tab&&!documentComposition.committed)return;
+  pushDocumentEdit(history,editor.value,historySelection(editor));
+}
+function startDocumentComposition(){
+  const owner=getActiveTab();if(!owner||editor.readOnly)return;
+  // Finalize any prior local composition before establishing a new baseline.
+  finishDocumentComposition();documentComposition=null;
+  retiredDocumentComposition=null;
+  prepareDocumentEdit();documentComposition={owner,committed:false};
+}
+function finishDocumentComposition(){
+  const session=documentComposition;
+  if(!session||session.committed)return;
+  session.committed=true;
+  if(session.owner===getActiveTab()&&!editor.readOnly)noteEditorEdit();
+}
+function endDocumentComposition(){
+  const session=documentComposition;
+  finishDocumentComposition();documentComposition=null;
+  // The final input may follow compositionend. Accept it in this document
+  // only until a document boundary is crossed or another composition starts.
+  if(session)retiredDocumentComposition=new WeakSet([session.owner]);
+}
+function leaveDocumentComposition(){
+  const session=documentComposition;
+  if(!session||session.owner!==getActiveTab()){
+    if(retiredDocumentComposition?.has(getActiveTab()))retiredDocumentComposition=new WeakSet();
+    return;
+  }
+  // Establish the marker before blur: compositionend can fire synchronously.
+  // A weak reference avoids retaining a closed document's content indefinitely.
+  retiredDocumentComposition=new WeakSet([session.owner]);
+  editor.blur?.();finishDocumentComposition();
+  if(documentComposition===session)documentComposition=null;
+  retiredDocumentComposition=new WeakSet();
+}
+function staleCompositionInput(event){
+  const compositionInput=event.isComposing||event.inputType==='insertCompositionText'||
+    event.inputType==='deleteCompositionText'||event.inputType==='insertFromComposition'||event.inputType==='deleteByComposition';
+  if(!compositionInput)return false;
+  const tab=getActiveTab();
+  return Boolean((documentComposition&&documentComposition.owner!==tab)||
+    (retiredDocumentComposition&&!retiredDocumentComposition.has(tab)));
+}
+function runDocumentHistory(redo){
+  const tab=getActiveTab();if(!tab)return false;
+  if(documentComposition?.owner===tab&&!documentComposition.committed){
+    // A non-cancellable native history event may already have mutated the
+    // shared textarea. Keep the current composition's last accepted text.
+    if(editor.value!==tab.content)editor.value=tab.content;
+    return false;
+  }
+  if(editor.readOnly){if(editor.value!==tab.content)editor.value=tab.content;return false;}
+  let history=documentEditHistories.get(tab);
+  if(!history){
+    // Non-cancellable platform history events may have already changed the
+    // textarea. Recover only the active tab's body, never another tab's text.
+    history=makeDocumentEditHistory(tab.content,historySelection(editor));
+    documentEditHistories.set(tab,history);
+  }
+  const changed=stepDocumentEdit(history,redo);
+  if(editor.value!==history.text)editor.value=history.text;
+  if(!changed)return false;
+  const position=history.position;
+  if(position){
+    editor.setSelectionRange(position.start,position.end,position.direction);
+    if(typeof writeDocumentScroll==='function')writeDocumentScroll(editor,position.scroll);
+    else editor.scrollTop=position.scroll;
+    editor.scrollLeft=position.left;
+  }
+  noteEditorEdit();updateStats();updateCursor();updateSelection();
+  if(currentMode!=='write')renderPreview();
+  return true;
+}
+function documentHistoryShortcut(event){
+  if(event.isComposing||event.keyCode===229||event.altKey||!(event.ctrlKey||event.metaKey))return null;
+  if(event.getModifierState?.('AltGraph'))return null;
+  // Physical key fallback for Cyrillic and other non-Latin layouts.
+  const key=event.key.toLowerCase();
+  const letter=/^[a-z]$/.test(key)?key:(event.code==='KeyZ'?'z':event.code==='KeyY'?'y':key);
+  if(letter==='z')return event.shiftKey?'redo':'undo';
+  if(letter==='y'&&!event.shiftKey)return 'redo';
+  return null;
+}
+function documentHistoryInput(event){
+  return event.inputType==='historyUndo'?'undo':event.inputType==='historyRedo'?'redo':null;
+}
 
 // ── Formatting helpers ────────────────────────────────────
 function wrapSelection(before, after) {
   if(editor.readOnly)return;
+  if(documentComposition?.owner===getActiveTab()&&!documentComposition.committed)return;
+  prepareDocumentEdit();
   const start = editor.selectionStart;
   const end   = editor.selectionEnd;
   const sel   = editor.value.substring(start, end);
   editor.setRangeText(before + sel + after, start, end, 'select');
-  noteEditorEdit();
   editor.focus();
   if (!sel) editor.selectionStart = editor.selectionEnd = start + before.length;
+  noteEditorEdit();
   updateStats();
   if (currentMode!=='write') renderPreview();
 }
@@ -2894,9 +3213,26 @@ function wrapSelection(before, after) {
 // ── Cursor bottom padding ────────────────────────────────
 
 
+editor.addEventListener('compositionstart',startDocumentComposition);
+editor.addEventListener('compositionend',endDocumentComposition);
+editor.addEventListener('beforeinput',event=>{
+  if(staleCompositionInput(event)){if(event.cancelable)event.preventDefault();return;}
+  const action=documentHistoryInput(event);
+  if(action){
+    if(event.cancelable){event.preventDefault();runDocumentHistory(action==='redo');}
+    return;
+  }
+  prepareDocumentEdit();
+});
 editor.addEventListener('input', e => {
+  if(staleCompositionInput(e)){
+    const tab=getActiveTab();if(tab&&editor.value!==tab.content)editor.value=tab.content;
+    e.stopImmediatePropagation();return;
+  }
+  const action=documentHistoryInput(e);
+  if(action){e.stopImmediatePropagation();runDocumentHistory(action==='redo');return;}
   // Smart quotes — runs on input event to play nicely with IME and autocorrect
-  if (smartPunctEnabled && !e.isComposing && !editor.readOnly) {
+  if (smartPunctEnabled && !e.isComposing && !editor.readOnly && !documentComposition) {
     const ch = e.data;
     if (ch === '"' || ch === "'") {
       const pos      = editor.selectionStart;
@@ -2908,8 +3244,7 @@ editor.addEventListener('input', e => {
       const curly    = ch === '"'
         ? (isOpen ? '\u201c' : '\u201d')
         : (isOpen ? '\u2018' : '\u2019');
-      editor.setRangeText(curly, pos - 1, pos, 'end');
-  noteEditorEdit();
+      if(pos>0&&val[pos-1]===ch)editor.setRangeText(curly, pos - 1, pos, 'end');
     }
   }
   updateStats();
@@ -2931,7 +3266,12 @@ document.addEventListener('selectionchange', () => {
 });
 
 editor.addEventListener('keydown', e => {
+  const historyAction=documentHistoryShortcut(e);
+  if(historyAction){e.preventDefault();runDocumentHistory(historyAction==='redo');return;}
   if(e.isComposing||e.keyCode===229||editor.readOnly)return;
+  if(documentComposition?.owner===getActiveTab()&&!documentComposition.committed)return;
+  if(e.getModifierState?.('AltGraph'))return;
+  prepareDocumentEdit();
   if ((e.ctrlKey||e.metaKey) && e.key==='s') { e.preventDefault(); saveFile(); }
   if ((e.ctrlKey||e.metaKey) && e.key==='b') { e.preventDefault(); wrapSelection('**','**'); }
   if ((e.ctrlKey||e.metaKey) && e.key==='i') { e.preventDefault(); wrapSelection('*','*'); }
@@ -2969,10 +3309,10 @@ editor.addEventListener('keydown', e => {
     const sel   = editor.value.substring(pos, end);
     const replacement = sel ? `[${sel}](url)` : `[](url)`;
     editor.setRangeText(replacement, pos, end, 'end');
-  noteEditorEdit();
     // Place cursor inside the url() part
     const urlStart = pos + replacement.indexOf('(url)') + 1;
     editor.setSelectionRange(urlStart, urlStart + 3);
+    noteEditorEdit();
     updateStats();
     if (currentMode !== 'write') renderPreview();
     return;
@@ -2998,7 +3338,7 @@ editor.addEventListener('keydown', e => {
     return;
   }
 
-  if (e.key==='Enter') {
+  if (e.key==='Enter'&&editor.selectionStart===editor.selectionEnd&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey) {
     const pos       = editor.selectionStart;
     const text      = editor.value;
     const lineStart = text.lastIndexOf('\n', pos - 1) + 1;
@@ -3041,7 +3381,7 @@ editor.addEventListener('keydown', e => {
   }
 
   // Smart punctuation: -- → em dash, straight quotes → curly
-  if (smartPunctEnabled && !e.ctrlKey && !e.metaKey && e.key === '-') {
+  if (smartPunctEnabled && !e.ctrlKey && !e.metaKey && !e.altKey && editor.selectionStart===editor.selectionEnd && e.key === '-') {
     const pos      = editor.selectionStart;
     const prevChar = editor.value[pos - 1];
     if (prevChar === '-') {
@@ -3057,8 +3397,9 @@ editor.addEventListener('keydown', e => {
   if (e.key==='Tab'&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey) {
     e.preventDefault();
     const s = editor.selectionStart;
-    editor.setRangeText('  ', s, s, 'end');
-  noteEditorEdit();
+    editor.setRangeText('  ', s, editor.selectionEnd, 'end');
+    noteEditorEdit();updateStats();updateCursor();updateSelection();
+    if(currentMode!=='write')renderPreview();
   }
 });
 
@@ -3336,8 +3677,9 @@ function isNativeFontHost() {
 }
 function nativeFontValue(name) {
   if(typeof name!=='string')return null;
+  if(/[\u0000-\u001f\u007f-\u009f]/.test(name))return null;
   name=name.trim();
-  if(!name||name.length>512||/[\u0000-\u001f\u007f-\u009f]/.test(name))return null;
+  if(!name||name.length>512)return null;
   for(const char of name){const cp=char.codePointAt(0);if(cp>=0xd800&&cp<=0xdfff)return null;}
   // A quoted CSS family, never an untrusted CSS declaration or HTML fragment.
   return JSON.stringify(name)+', sans-serif';
@@ -3368,7 +3710,9 @@ function restoreNativeFontOption(select,value) {
   const name=nativeFontFamily(value);
   if(!name)return false;
   if(!Array.from(select.options).some(option=>option.value===value)){
-    systemFontGroup(select).appendChild(makeSystemFontOption(value,name+' (saved)'));
+    const group=systemFontGroup(select);
+    group.hidden=false;
+    group.appendChild(makeSystemFontOption(value,name+' (saved)'));
   }
   return true;
 }
@@ -3378,8 +3722,10 @@ function applySavedFontChoice(select,value,property) {
   if(!Array.from(select.options||[]).some(option=>option.value===value)&&
       !restoreNativeFontOption(select,value))return false;
   select.value=value;
-  document.documentElement.style.setProperty(property,value);
-  if(property==='--editor-font')document.documentElement.style.setProperty('--editor-weight',editorFontWeight(value));
+  const styles={[property]:value};
+  if(property==='--editor-font')styles['--editor-weight']=editorFontWeight(value);
+  if(typeof applyDocumentTypography==='function')applyDocumentTypography(styles);
+  else for(const [name,setting] of Object.entries(styles))document.documentElement.style.setProperty(name,setting);
   return true;
 }
 function updateSystemFontOptions(families) {
@@ -3392,6 +3738,7 @@ function updateSystemFontOptions(families) {
     const key=label.toLowerCase();
     if(!unique.has(key))unique.set(key,{value,label});
   }
+  if(families.length&&!unique.size)throw new Error('Invalid system font catalog');
   const sorted=Array.from(unique.values()).sort((a,b)=>a.label.localeCompare(b.label,undefined,{sensitivity:'base',numeric:true}));
   for(const id of ['settings-font-select','settings-ui-font-select']){
     const select=document.getElementById(id);
@@ -3575,35 +3922,92 @@ let documentScrollRevision=0;
 let documentSplitRenderedVisible=false,documentSplitRenderedActive=null;
 const documentSplitPositions=new Map(),documentSplitMirrors=new Map();
 let documentSplitDividers=[],documentSplitHeader=null,documentSplitMenu=null,documentSplitDrag=null,documentSplitSuppressClick=0;
+let documentSplitResize=null;
+function cancelDocumentSplitResize(){if(documentSplitResize)documentSplitResize();}
 const documentSplitMain=document.getElementById('main'),documentSplitScroll=document.getElementById('editor-scroll');
+// Changing either typography can reflow all visible panes. Preserve each
+// document's own proportional scroll (not pixel offsets from the old font).
+// Do not focus the editor or alter any selection while settings is open.
+function applyDocumentTypography(styles){
+  const root=document.documentElement.style;
+  const changes=Object.entries(styles).filter(([key,value])=>root.getPropertyValue(key)!==value);
+  if(!changes.length)return;
+  const snapshot=node=>({node,top:node.scrollTop,pct:scrollFraction(node)});
+  const editorVisible=currentMode!=='preview';
+  const activePosition=editorVisible?{
+    pct:getScrollPct(editor,documentSplitScroll),
+    inner:snapshot(editor),outer:snapshot(documentSplitScroll)
+  }:null;
+  const previewPosition=currentMode!=='write'?snapshot(preview):null;
+  const mirrors=Array.from(documentSplitMirrors.values(),mirror=>snapshot(mirror.node));
+  documentScrollRevision++;
+  for(const [key,value] of changes)root.setProperty(key,value);
+  function restore(node,pct,oldTop){
+    const max=node.scrollHeight-node.clientHeight;
+    writeDocumentScroll(node,max>0?pct*max:0);
+    // Layout itself can clamp scrollTop before the explicit write.
+    if(node.scrollTop!==oldTop)documentScrollWrites.set(node,node.scrollTop);
+  }
+  if(activePosition){
+    const target=editor.scrollHeight>editor.clientHeight?editor:documentSplitScroll;
+    const other=target===editor?documentSplitScroll:editor;
+    restore(other,0,other===editor?activePosition.inner.top:activePosition.outer.top);
+    restore(target,activePosition.pct,target===editor?activePosition.inner.top:activePosition.outer.top);
+  }
+  if(previewPosition)restore(preview,previewPosition.pct,previewPosition.top);
+  for(const item of mirrors)if(item.node.isConnected)restore(item.node,item.pct,item.top);
+}
 function splitLayoutAvailable(){return !isLeafMobile()&&!justWriteActive;}
 function documentSplitsVisible(){return splitLayoutAvailable()&&currentMode==='write'&&documentSplitIds.length>1;}
 function captureDocumentSplitPosition(node){
   return {start:node.selectionStart,end:node.selectionEnd,direction:node.selectionDirection,scroll:node.scrollTop,left:node.scrollLeft};
 }
 function restoreDocumentSplitPosition(node,position){
-  position=position||{start:0,end:0,direction:'none',scroll:0,left:0};
-  node.setSelectionRange(position.start,position.end,position.direction||'none');
-  node.scrollTop=position.scroll;node.scrollLeft=position.left;
+  position=position||{};
+  node.setSelectionRange(position.start??0,position.end??0,position.direction||'none');
+  writeDocumentScroll(node,position.scroll??0);node.scrollLeft=position.left??0;
 }
 function restoreActiveDocumentPosition(position){
   restoreDocumentSplitPosition(editor,position);
-  documentSplitScroll.scrollTop=documentSplitsVisible()?0:(position?.outerScroll||0);
-  if(position&&typeof position.pct==='number'&&position.split!==documentSplitsVisible()){
-    const target=documentSplitsVisible()?editor:(editor.scrollHeight>editor.clientHeight?editor:documentSplitScroll);
-    applyScrollPct(target,position.pct);
+  writeDocumentScroll(documentSplitScroll,documentSplitsVisible()?0:(position?.outerScroll||0));
+  lastScrolledPane=position?.lastScrolledPane==='preview'?'preview':'editor';
+  const synced=currentMode==='split'&&typeof scrollSynced!=='undefined'&&scrollSynced;
+  const positions=modeScrollPositions(position,position?.lastViewMode||'split',synced,lastScrolledPane);
+  const target=documentSplitsVisible()?editor:(editor.scrollHeight>editor.clientHeight?editor:documentSplitScroll);
+  const extent=Math.max(0,target.scrollHeight-target.clientHeight);
+  const targetName=target===editor?'inner':'outer';
+  const geometryChanged=position&&Number.isFinite(position.extent)&&
+    (position.extent!==extent||position.scrollTarget!==targetName);
+  if(currentMode!=='preview'&&(synced||(position&&typeof position.pct==='number'&&
+      (geometryChanged||position.split!==documentSplitsVisible()||(position.editorMode&&position.editorMode!==currentMode))))){
+    writeDocumentScroll(target===editor?documentSplitScroll:editor,0);
+    applyScrollPct(target,positions.editorPct);
+  }
+  if(currentMode!=='write'&&typeof preview!=='undefined'){
+    // Reset even if the new document is too short to scroll.
+    writeDocumentScroll(preview,0);applyScrollPct(preview,positions.previewPct);
   }
 }
 function rememberDocumentSplitPosition(){
-  if(getActiveTab()&&currentMode!=='preview'){
-    const position=captureDocumentSplitPosition(editor);
-    position.outerScroll=documentSplitScroll.scrollTop||0;
-    position.split=documentSplitRenderedVisible;
-    position.pct=getScrollPct(editor,documentSplitScroll);
-    documentSplitPositions.set(activeTabId,position);
+  if(!getActiveTab())return;
+  const previous=documentSplitPositions.get(activeTabId)||{};
+  const position=currentMode==='preview'?{...previous}:{...previous,...captureDocumentSplitPosition(editor),
+    outerScroll:documentSplitScroll.scrollTop||0,split:documentSplitRenderedVisible,editorMode:currentMode,pct:getScrollPct(editor,documentSplitScroll)};
+  if(currentMode!=='preview'){
+    const target=editor.scrollHeight>editor.clientHeight?editor:documentSplitScroll;
+    position.extent=Math.max(0,target.scrollHeight-target.clientHeight);
+    position.scrollTarget=target===editor?'inner':'outer';
   }
+  if(currentMode!=='write'&&typeof preview!=='undefined'){
+    const max=preview.scrollHeight-preview.clientHeight;
+    position.previewPct=max>0?Math.max(0,Math.min(1,preview.scrollTop/max)):0;
+  }
+  position.lastViewMode=currentMode;
+  position.lastScrolledPane=currentMode==='split'?lastScrolledPane:currentMode==='preview'?'preview':'editor';
+  documentSplitPositions.set(activeTabId,position);
 }
 function resetDocumentSplitWorkspace(){
+  cancelDocumentSplitResize();
   documentScrollRevision++;
   documentSplitRenderedActive=null;documentSplitRenderedVisible=false;
   documentSplitDividers.forEach(d=>d.remove());documentSplitDividers=[];
@@ -3611,11 +4015,12 @@ function resetDocumentSplitWorkspace(){
   documentSplitMirrors.forEach(m=>m.pane.remove());documentSplitMirrors.clear();
   closeDocumentSplitMenu();if(documentSplitDrag)stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);
 }
-function resetDocumentSplitWeights(){documentSplitWeights=documentSplitIds.map(()=>1);}
+function resetDocumentSplitWeights(){cancelDocumentSplitResize();documentSplitWeights=documentSplitIds.map(()=>1);}
 function documentSplitWeightScale(){return documentSplitWeights.reduce((a,b)=>a+b,0)/Math.max(1,documentSplitMain.clientWidth-7*(documentSplitIds.length-1));}
 function reconcileDocumentSplitLayout(){
-  const oldLength=documentSplitIds.length;
-  documentSplitIds=reconcileDocumentSplits(documentSplitIds,tabs.map(t=>t.id),activeTabId,documentSplitLastActive);
+  const oldIds=documentSplitIds,oldLength=oldIds.length;
+  documentSplitIds=reconcileDocumentSplits(oldIds,tabs.map(t=>t.id),activeTabId,documentSplitLastActive);
+  if(oldIds.length!==documentSplitIds.length||oldIds.some((id,i)=>id!==documentSplitIds[i]))cancelDocumentSplitResize();
   documentSplitLastActive=activeTabId;
   if(oldLength!==documentSplitIds.length||documentSplitWeights.length!==documentSplitIds.length)resetDocumentSplitWeights();
   for(const id of documentSplitPositions.keys())if(!tabs.some(t=>t.id===id))documentSplitPositions.delete(id);
@@ -3654,24 +4059,33 @@ function makeDocumentSplitDivider(index){
   divider.addEventListener('pointerdown',event=>{
     if(event.button!==0||!event.isPrimary)return;
     event.preventDefault();
-    const id=event.pointerId,initialX=event.clientX,original=documentSplitWeights.slice();
+    cancelDocumentSplitResize();
+    const id=event.pointerId,initialX=event.clientX,original=documentSplitWeights.slice(),owners=documentSplitIds.slice();
     const width=documentSplitMain.clientWidth-7*(documentSplitIds.length-1);
     const scale=original.reduce((a,b)=>a+b,0)/Math.max(1,width);
     try{divider.setPointerCapture(id);}catch(_){return;}
     divider.classList.add('resizing');
     const move=e=>{
       if(e.pointerId!==id)return;
-      if(!divider.isConnected||!documentSplitsVisible()||original.length!==documentSplitIds.length)return;
+      if(!divider.isConnected||!documentSplitsVisible()||owners.some((owner,i)=>owner!==documentSplitIds[i])||original.length!==documentSplitIds.length){cancelDocumentSplitResize();return;}
       documentSplitWeights=resizeDocumentSplitWeights(original,index,(e.clientX-initialX)*scale,100*scale);
       updateDocumentSplitWidths();
     };
-    const stop=e=>{
-      if(e.pointerId!==id)return;
+    const cleanup=()=>{
+      documentSplitResize=null;
       divider.classList.remove('resizing');
-      if(e.type==='pointercancel'&&divider.isConnected&&original.length===documentSplitIds.length){documentSplitWeights=original;updateDocumentSplitWidths();}
       divider.removeEventListener('pointermove',move);
       for(const type of ['pointerup','pointercancel','lostpointercapture'])divider.removeEventListener(type,stop);
+      try{if(divider.hasPointerCapture?.(id))divider.releasePointerCapture(id);}catch(_){}
     };
+    const stop=e=>{
+      if(e.pointerId!==id)return;
+      cleanup();
+      if(e.type==='pointercancel'&&divider.isConnected&&owners.length===documentSplitIds.length&&owners.every((owner,i)=>owner===documentSplitIds[i])){
+        documentSplitWeights=normalizeDocumentSplitWeights(original,documentSplitMain.clientWidth-7*(documentSplitIds.length-1));updateDocumentSplitWidths();
+      }
+    };
+    documentSplitResize=cleanup;
     divider.addEventListener('pointermove',move);
     for(const type of ['pointerup','pointercancel','lostpointercapture'])divider.addEventListener(type,stop);
   });
@@ -3697,35 +4111,54 @@ function updateDocumentSplitHeader(header,tab,dirty){
 }
 function captureDocumentSplitMirrorPosition(node){
   const position=captureDocumentSplitPosition(node);
-  position.split=true;
+  position.split=true;position.editorMode='write';
   const max=node.scrollHeight-node.clientHeight;
-  if(max>0)position.pct=node.scrollTop/max;
+  if(Number.isFinite(max)){
+    position.extent=Math.max(0,max);position.scrollTarget='inner';
+    position.pct=max>0?Math.max(0,Math.min(1,node.scrollTop/max)):0;
+  }
+  // An inactive mirror may be scrolled without changing the last active view.
   return position;
 }
 function restoreDocumentSplitMirrorPosition(node,position){
   restoreDocumentSplitPosition(node,position);
-  if(position?.split===false&&typeof position.pct==='number')applyScrollPct(node,position.pct);
+  if(position&&typeof position.pct==='number'&&(position.split===false||
+      (Number.isFinite(position.extent)&&position.extent!==Math.max(0,node.scrollHeight-node.clientHeight))))applyScrollPct(node,position.pct);
+}
+function storeDocumentSplitMirrorPosition(id,node){
+  documentSplitPositions.set(id,{...documentSplitPositions.get(id),...captureDocumentSplitMirrorPosition(node)});
 }
 function activateDocumentSplitMirror(id,node){
   if(!tabs.some(t=>t.id===id)||id===activeTabId)return;
-  documentSplitPositions.set(id,captureDocumentSplitMirrorPosition(node));switchTab(id);
+  storeDocumentSplitMirrorPosition(id,node);switchTab(id);
 }
 function makeDocumentSplitMirror(id){
+  const owner=tabs.find(tab=>tab.id===id);
+  const activate=()=>{if(owner&&node.isConnected&&tabs.includes(owner))activateDocumentSplitMirror(id,node);};
   const pane=document.createElement('section');pane.className='document-split-pane';pane.dataset.documentSplitTarget=String(id);
   const header=makeDocumentSplitHeader(),node=document.createElement('textarea');node.className='document-split-text';
   // Keep the canonical editor as the sole owner of editing, native IPC and save listeners.
   // Activating a visible document transfers its selection and scrolling before editing.
   node.readOnly=true;node.spellcheck=false;
   let pointerSelecting=false;
-  node.addEventListener('pointerdown',event=>{pointerSelecting=event.button===0;});
+  node.addEventListener('pointerdown',event=>{pointerSelecting=true;});
   node.addEventListener('pointerleave',event=>{if(!event.buttons)pointerSelecting=false;});
   node.addEventListener('pointercancel',()=>{pointerSelecting=false;});
   node.addEventListener('blur',()=>{pointerSelecting=false;});
-  node.addEventListener('focus',()=>{if(!pointerSelecting)activateDocumentSplitMirror(id,node);});
-  node.addEventListener('click',()=>{pointerSelecting=false;activateDocumentSplitMirror(id,node);});
-  node.addEventListener('keydown',event=>{if(event.key!=='Tab'&&event.key!=='Escape'){pointerSelecting=false;activateDocumentSplitMirror(id,node);}});
-  node.addEventListener('pointerup',()=>{if(pointerSelecting){pointerSelecting=false;activateDocumentSplitMirror(id,node);}});
-  node.addEventListener('scroll',()=>{if(id!==activeTabId&&node.isConnected)documentSplitPositions.set(id,captureDocumentSplitMirrorPosition(node));},{passive:true});
+  node.addEventListener('focus',()=>{if(!pointerSelecting)activate();});
+  node.addEventListener('click',()=>{pointerSelecting=false;activate();});
+  node.addEventListener('keydown',event=>{
+    // Copy must remain native while a readonly mirror has a selection.
+    // Activating it removes the event's target before the default copy action.
+    if(event.key==='Tab'||event.key==='Escape'||event.isComposing||event.keyCode===229)return;
+    if(event.ctrlKey||event.metaKey){
+      if(event.key.toLowerCase()==='c'&&!event.shiftKey&&!event.altKey)return;
+    }
+    pointerSelecting=false;activate();
+  });
+  node.addEventListener('pointerup',event=>{if(pointerSelecting){pointerSelecting=false;if(event.button===0)activate();}});
+  node.addEventListener('contextmenu',()=>{pointerSelecting=false;});
+  node.addEventListener('scroll',()=>{if(id!==activeTabId&&node.isConnected&&tabs.includes(owner))storeDocumentSplitMirrorPosition(id,node);},{passive:true});
   pane.append(header,node);return {pane,header,node};
 }
 function renderDocumentSplits(){
@@ -3736,8 +4169,13 @@ function renderDocumentSplits(){
   const layoutChanged=documentSplitRenderedActive===activeTabId&&documentSplitRenderedVisible!==visible&&currentMode==='write';
   const layoutPct=layoutChanged?getScrollPct(editor,documentSplitScroll):null;
   documentSplitRenderedVisible=visible;documentSplitRenderedActive=activeTabId;
+  for(const [id,mirror] of documentSplitMirrors){
+    if(id!==activeTabId&&(!visible||!documentSplitIds.includes(id))&&tabs.some(t=>t.id===id))
+      storeDocumentSplitMirrorPosition(id,mirror.node);
+  }
   if(!splitLayoutAvailable()){closeDocumentSplitMenu();}
-  if(documentSplitDrag&&(!splitLayoutAvailable()||currentMode!=='write'||!tabs.some(t=>t.id===documentSplitDrag.id)))stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);
+  if(documentSplitDrag&&(!splitLayoutAvailable()||currentMode!=='write'||!documentSplitDrag.node.isConnected||!tabs.some(t=>t.id===documentSplitDrag.id)||
+      (documentSplitHeader?.contains(documentSplitDrag.node)&&documentSplitDrag.id!==activeTabId)))stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);
   documentSplitMain.classList.toggle('document-splits',visible);
   for(const name of document.querySelectorAll('#tab-list .tab-name')){
     name.classList.toggle('document-split-draggable',splitLayoutAvailable());
@@ -3749,16 +4187,21 @@ function renderDocumentSplits(){
   if(visible&&getActiveTab())updateDocumentSplitHeader(documentSplitHeader,getActiveTab(),isDirty);
   for(const [id,mirror] of documentSplitMirrors){
     if(!visible||id===activeTabId||!documentSplitIds.includes(id)){
-      if(id!==activeTabId&&tabs.some(t=>t.id===id))documentSplitPositions.set(id,captureDocumentSplitMirrorPosition(mirror.node));
       mirror.pane.remove();documentSplitMirrors.delete(id);
     }
   }
   if(!visible){
+    cancelDocumentSplitResize();
     documentSplitScroll.style.order='';documentSplitScroll.style.flexGrow='';
     documentSplitDividers.forEach(d=>d.remove());documentSplitDividers=[];
-    if(layoutPct!==null){applyScrollPct(editor,layoutPct);applyScrollPct(documentSplitScroll,layoutPct);}
+    if(layoutPct!==null){
+      const target=editor.scrollHeight>editor.clientHeight?editor:documentSplitScroll;
+      const other=target===editor?documentSplitScroll:editor;
+      writeDocumentScroll(other,0);applyScrollPct(target,layoutPct);
+    }
     return;
   }
+  const pendingMirrorPositions=[];
   for(const id of documentSplitIds){
     if(id===activeTabId)continue;
     const tab=tabs.find(t=>t.id===id);
@@ -3766,9 +4209,9 @@ function renderDocumentSplits(){
     if(!mirror){
       mirror=makeDocumentSplitMirror(id);documentSplitMirrors.set(id,mirror);
       documentSplitMain.appendChild(mirror.pane);
-      mirror.node.value=tab.content;restoreDocumentSplitMirrorPosition(mirror.node,documentSplitPositions.get(id));
+      mirror.node.value=tab.content;pendingMirrorPositions.push([mirror.node,documentSplitPositions.get(id)]);
     }else if(mirror.node.value!==tab.content){
-      mirror.node.value=tab.content;restoreDocumentSplitMirrorPosition(mirror.node,documentSplitPositions.get(id));
+      mirror.node.value=tab.content;pendingMirrorPositions.push([mirror.node,documentSplitPositions.get(id)]);
     }
     updateDocumentSplitHeader(mirror.header,tab,tab.dirty);
     mirror.node.setAttribute('aria-label','Activate '+tab.name+' for editing');
@@ -3780,7 +4223,8 @@ function renderDocumentSplits(){
   }
   documentSplitWeights=normalizeDocumentSplitWeights(documentSplitWeights,documentSplitMain.clientWidth-7*(documentSplitIds.length-1));
   updateDocumentSplitWidths();
-  if(layoutPct!==null){documentSplitScroll.scrollTop=0;applyScrollPct(editor,layoutPct);}
+  for(const [node,position] of pendingMirrorPositions)restoreDocumentSplitMirrorPosition(node,position);
+  if(layoutPct!==null){writeDocumentScroll(documentSplitScroll,0);applyScrollPct(editor,layoutPct);}
 }
 function openDocumentSplit(id){
   if(!splitLayoutAvailable()||!tabs.some(t=>t.id===id))return;
@@ -3811,6 +4255,7 @@ function moveDocumentSplit(id,target,edge){
   reconcileDocumentSplitLayout();
   if(!documentSplitIds.includes(target)||target===id)return;
   const next=placeDocumentSplit(documentSplitIds,id,target,edge);
+  cancelDocumentSplitResize();
   const changed=next.length!==documentSplitIds.length;documentSplitIds=next;
   if(changed)resetDocumentSplitWeights();
   // Switch before rendering: the old active tab may no longer be in the layout.
@@ -3819,17 +4264,18 @@ function moveDocumentSplit(id,target,edge){
 }
 function closeDocumentSplitMenu(){if(documentSplitMenu)documentSplitMenu.remove();documentSplitMenu=null;}
 function showDocumentSplitMenu(id,x,y,anchor){
-  if(!splitLayoutAvailable()||!tabs.some(t=>t.id===id))return;
+  const owner=tabs.find(t=>t.id===id);
+  if(!splitLayoutAvailable()||!owner)return;
   reconcileDocumentSplitLayout();closeDocumentSplitMenu();
   const menu=document.createElement('div');menu.id='document-split-menu';menu.setAttribute('role','menu');documentSplitMenu=menu;
   function item(label,action,disabled=false){
     const button=document.createElement('button');button.type='button';button.textContent=label;button.disabled=disabled;
-    button.setAttribute('role','menuitem');button.addEventListener('click',()=>{closeDocumentSplitMenu();action();});menu.appendChild(button);
+    button.setAttribute('role','menuitem');button.addEventListener('click',()=>{closeDocumentSplitMenu();if(tabs.includes(owner)&&splitLayoutAvailable())action();});menu.appendChild(button);
   }
   const visible=documentSplitIds.includes(id);
   if(!visible)item('Open in split view',()=>openDocumentSplit(id),documentSplitIds.length>=MAX_DOCUMENT_SPLITS);
   if(visible&&documentSplitIds.length===1)
-    for(const tab of tabs.filter(t=>t.id!==id))item('Split with '+(tab.label||tab.name),()=>openDocumentSplit(tab.id));
+    for(const tab of tabs.filter(t=>t.id!==id))item('Split with '+(tab.label||tab.name),()=>{if(tabs.includes(tab))openDocumentSplit(tab.id);});
   item('New document in split view',newDocumentSplit,documentSplitIds.length>=MAX_DOCUMENT_SPLITS);
   if(documentSplitIds.length>1){
     documentSplitIds.forEach((target,i)=>{if(target!==id)item('Move to view '+(i+1),()=>moveDocumentSplit(id,target,null));});
@@ -3909,9 +4355,14 @@ window.addEventListener('pointermove',event=>{
 window.addEventListener('pointerup',event=>stopDocumentSplitDrag(event));
 window.addEventListener('pointercancel',event=>stopDocumentSplitDrag(event,true));
 window.addEventListener('keydown',event=>{if(event.key==='Escape'&&documentSplitDrag){event.preventDefault();event.stopPropagation();stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);}},true);
-window.addEventListener('blur',()=>{closeDocumentSplitMenu();if(documentSplitDrag)stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);});
+window.addEventListener('blur',()=>{cancelDocumentSplitResize();closeDocumentSplitMenu();if(documentSplitDrag)stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);});
 document.addEventListener('pointerdown',event=>{if(documentSplitMenu&&!documentSplitMenu.contains(event.target))closeDocumentSplitMenu();},true);
-window.addEventListener('resize',()=>{closeDocumentSplitMenu();if(documentSplitDrag)stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);renderDocumentSplits();});
+window.addEventListener('resize',()=>{
+  cancelDocumentSplitResize();closeDocumentSplitMenu();
+  if(documentSplitDrag)stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);
+  if(currentMode==='split'&&isLeafMobile())setMode('preview');
+  else renderDocumentSplits();
+});
 
 
 function renderTabs() {
@@ -3993,6 +4444,13 @@ function saveActiveTabState() {
   const tab = getActiveTab();
   if (!tab) return;
   rememberDocumentSplitPosition();
+  // A snapshot can occur after a platform text mutation but before its input
+  // notification (IME, native history, autofill). Reconcile before replacing
+  // the previous text or the edit baseline and dirty state can be lost.
+  if(!editor.readOnly&&editor.value!==tab.content){
+    recordDocumentEdit();
+    isDirty=documentTextIsDirty(tab,editor.value);
+  }
   tab.content = editor.value;
   tab.name    = document.getElementById('filename-input').value || 'untitled.txt';
   tab.handle  = fileHandle;
@@ -4003,14 +4461,19 @@ function switchTab(id) {
   if(!tabs.some(tab=>tab.id===id))return;
   if(id===activeTabId){renderTabs();if(currentMode!=='preview')editor.focus();return;}
   documentScrollRevision++;
+  if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
   saveActiveTabState();
+  // Header, keyboard and programmatic activation do not run the mirror's
+  // pointer handler. Capture its live selection before removing that node.
+  const incomingMirror=documentSplitMirrors.get(id);
+  if(incomingMirror)storeDocumentSplitMirrorPosition(id,incomingMirror.node);
   activeTabId = id;
   const tab   = getActiveTab();
   editor.value = tab.content;
   document.getElementById('filename-input').value = tab.name;
   fileHandle = tab.handle;
   isDirty    = tab.dirty;
-  lastSavedContent = tab.dirty ? '' : tab.content;
+  lastSavedContent = typeof tab.savedText==='string'?tab.savedText:(tab.dirty?'':tab.content);
   const seedWords = tab.content.trim() === '' ? 0 : tab.content.trim().split(/\s+/).length;
   seedMilestones(seedWords);
   editor.readOnly = tab.readonly === true;
@@ -4038,17 +4501,18 @@ function openReadmeTab() {
   const tab = { id: nextTabId++, name: 'README.md', content: README_CONTENT, handle: null, dirty: false, readonly: true };
   tabs.push(tab);
   switchTab(tab.id);
-  requestAnimationFrame(() => {
-    editor.scrollTop = 0;
-    editor.setSelectionRange(0, 0);
-    document.getElementById('editor-scroll').scrollTop = 0;
-  });
+  // switchTab already restores the new tab's default cursor and scroll.
 }
 
 async function closeTab(id) {
   const tab = tabs.find(t => t.id === id);
   if (!tab) return;
+  if(tab.webSavePending||tab.nativeSavePending){workspaceNotice('This document is being saved. Close it after saving finishes.');return;}
 
+  if(id===activeTabId){
+    if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+    if(typeof saveActiveTabState==='function')saveActiveTabState();
+  }
   // Check for unsaved changes
   if (tab.dirty || (id === activeTabId && isDirty)) {
     const answer = confirm('Save "' + tab.name + '" before closing?');
@@ -4059,10 +4523,14 @@ async function closeTab(id) {
       // Switch to it and save
       switchTab(id);
       if (!await saveFile()) return;
+      if(id===activeTabId){
+        if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+        if(typeof saveActiveTabState==='function')saveActiveTabState();
+      }
       // The OS picker / disk write is asynchronous. If typing continued while
       // awaiting Save, do not close and lose edits that were never persisted.
       const afterSave = tabs.find(item => item.id === id);
-      if (afterSave!==tab || afterSave.dirty || (id === activeTabId && isDirty)) {
+      if (afterSave!==tab || afterSave.dirty || afterSave.webSavePending || afterSave.nativeSavePending || (id === activeTabId && isDirty)) {
         workspaceNotice('This document changed during saving. Save again before closing it.');
         return;
       }
@@ -4084,11 +4552,13 @@ async function closeTab(id) {
   if (activeTabId === id) {
     activeTabId = documentSplitIds.find(candidate=>tabs.some(tab=>tab.id===candidate)) ?? tabs[tabs.length - 1].id;
     const newActive = getActiveTab();
+    const incomingMirror=documentSplitMirrors.get(activeTabId);
+    if(incomingMirror)storeDocumentSplitMirrorPosition(activeTabId,incomingMirror.node);
     editor.value = newActive.content;
     document.getElementById('filename-input').value = newActive.name;
     fileHandle   = newActive.handle;
     isDirty      = newActive.dirty;
-    lastSavedContent = newActive.dirty ? '' : newActive.content;
+    lastSavedContent = typeof newActive.savedText==='string'?newActive.savedText:(newActive.dirty?'':newActive.content);
     const seedWords = newActive.content.trim() === '' ? 0 : newActive.content.trim().split(/\s+/).length;
     seedMilestones(seedWords);
     editor.readOnly = newActive.readonly === true;
@@ -4098,8 +4568,8 @@ async function closeTab(id) {
   renderTabs();
   scheduleWorkspaceSave();
   if(wasActive){
-    restoreActiveDocumentPosition(documentSplitPositions.get(activeTabId));
     if(currentMode!=='preview')editor.focus();
+    restoreActiveDocumentPosition(documentSplitPositions.get(activeTabId));
     updateCursor();updateSelection();
   }
 }
@@ -4125,6 +4595,7 @@ let workspaceLastPayload = null;
 let workspaceLastRaw = null;
 let workspaceConflictMode = false;
 let workspaceLastConflictPayload = null;
+let workspaceLastConflictRaw = null;
 let storageWarningShown = false;
 
 function workspaceSnapshot() {
@@ -4149,37 +4620,60 @@ function persistWorkspace() {
   clearTimeout(workspaceSaveTimer);
   workspaceSaveTimer = null;
   workspaceFirstEditAt = 0;
-  const payload = JSON.stringify(workspaceSnapshot());
-  // Do not write on reload, pagehide, or idle if nothing actually changed.
-  if (payload === workspaceLastPayload &&
-      (!workspaceConflictMode || workspaceLastConflictPayload === payload)) return;
   try {
-    // A second browser tab must never silently overwrite this tab's changes.
+    const snapshot=workspaceSnapshot();
+    const payload = JSON.stringify(snapshot);
+    const needsJournal=snapshot.tabs.some(tab=>!tab.readonly&&(tab.dirty||(!tab.webOpened&&tab.content!=='')));
+    // Null also matters: a first write must not replace an existing primary
+    // that appeared since startup or could not be restored.
     const current = localStorage.getItem(WORKSPACE_KEY);
-    if (workspaceLastRaw !== null && current !== workspaceLastRaw) {
-      workspaceConflictMode = true;
-    }
+    if (current !== workspaceLastRaw) workspaceConflictMode = true;
+    // A previously successful write is not evidence that recovery still exists.
+    const journalCurrent=workspaceLastConflictPayload===payload&&workspaceLastConflictRaw!==null&&
+      localStorage.getItem(workspaceConflictKey)===workspaceLastConflictRaw;
+    if(payload===workspaceLastPayload&&
+        (!workspaceConflictMode||journalCurrent)&&(!needsJournal||journalCurrent)) return true;
     const raw = JSON.stringify({
       ...JSON.parse(payload), writerId: workspaceWriterId,
       savedAt: new Date().toISOString()
     });
-    const key = workspaceConflictMode ? workspaceConflictKey : WORKSPACE_KEY;
-    // Synchronous localStorage write: no overlapping writes within one page.
-    if (raw !== localStorage.getItem(key)) localStorage.setItem(key, raw);
+    // localStorage read/compare/write is not atomic across browser processes.
+    // Journal this writer's draft FIRST under a unique key; even two windows
+    // racing to write primary cannot erase each other's unsaved bodies.
+    // A duplicate journal is hidden from the recovery UI while primary matches.
+    const writeJournal=()=>{
+      if(raw!==localStorage.getItem(workspaceConflictKey))localStorage.setItem(workspaceConflictKey,raw);
+      workspaceLastConflictPayload=payload;
+      workspaceLastConflictRaw=raw;
+    };
+    if(workspaceConflictMode||needsJournal)writeJournal();
+    if(!workspaceConflictMode&&localStorage.getItem(WORKSPACE_KEY)!==current)workspaceConflictMode=true;
+    if(workspaceConflictMode){
+      if(workspaceLastConflictRaw!==raw)writeJournal();
+    }else{
+      if(raw!==localStorage.getItem(WORKSPACE_KEY))localStorage.setItem(WORKSPACE_KEY,raw);
+      // A clean workspace no longer needs this writer's emergency draft.
+      if(!needsJournal&&workspaceLastConflictRaw!==null){
+        localStorage.removeItem(workspaceConflictKey);
+        workspaceLastConflictRaw=null;workspaceLastConflictPayload=null;
+      }
+    }
     workspaceLastPayload = payload;
     if (workspaceConflictMode) {
-      workspaceLastConflictPayload = payload;
       workspaceNotice('Another Leaf window changed this workspace. Your edits are saved in a separate local recovery copy.');
-      refreshRecoveryControl();
+      if(typeof refreshRecoveryControl==='function')refreshRecoveryControl();
     } else {
       workspaceLastRaw = raw;
-      localStorage.removeItem(AUTOSAVE_KEY);
+      // Do not delete a legacy autosave unless its contents were migrated.
+      // Declining recovery or a corrupt primary must never erase that draft.
     }
+    return true;
   } catch (error) {
     if (!storageWarningShown) {
       storageWarningShown = true;
       workspaceNotice('Browser storage is full or unavailable. Export your Markdown documents to avoid losing work.');
     }
+    return false;
   }
 }
 
@@ -4203,23 +4697,27 @@ window.addEventListener('storage', event => {
 
 function restoreWorkspace(backupRaw = null) {
   try {
-    const raw = backupRaw || localStorage.getItem(WORKSPACE_KEY);
+    if(backupRaw && ((typeof webSaveInProgress!=='undefined'&&webSaveInProgress)||
+        (typeof webOpenInProgress!=='undefined'&&webOpenInProgress))) return false;
+    const primaryRaw=localStorage.getItem(WORKSPACE_KEY);
+    const raw = backupRaw || primaryRaw;
     if (!raw) return false;
     const data = JSON.parse(raw);
     if (!data || !Array.isArray(data.tabs)) return false;
     const seen = new Set();
-    const stored = data.tabs.filter(tab => {
-      if (!tab || !Number.isSafeInteger(tab.id) || tab.id < 1 ||
-          typeof tab.name !== 'string' || typeof tab.content !== 'string' ||
-          seen.has(tab.id)) return false;
-      seen.add(tab.id);
-      return true;
-    });
-    if (stored.length === 0) return false;
+    // Never partially restore and later replace the source with a truncated
+    // session. Even a single invalid entry requires retaining the full source.
+    const stored = data.tabs;
+    if(!stored.length || !stored.every(tab=>{
+      if(!tab||!Number.isSafeInteger(tab.id)||tab.id<1||tab.id>=Number.MAX_SAFE_INTEGER-1||
+          typeof tab.name!=='string'||typeof tab.content!=='string'||seen.has(tab.id))return false;
+      seen.add(tab.id);return true;
+    }))return false;
+    if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
     if(typeof resetDocumentSplitWorkspace==='function')resetDocumentSplitWorkspace();
     tabs = stored.map(tab => ({
-      id: tab.id, name: tab.name, label: tab.label || '',
-      browserTitle: tab.browserTitle || '', content: tab.content,
+      id: tab.id, name: tab.name, label: typeof tab.label==='string'?tab.label:'',
+      browserTitle: typeof tab.browserTitle==='string'?tab.browserTitle:'', content: tab.content.replace(/\r\n?/g,'\n'),
       handle: null, dirty: Boolean(tab.dirty), readonly: Boolean(tab.readonly), webOpened: Boolean(tab.webOpened)
     }));
     activeTabId = tabs.some(tab => tab.id === data.activeTabId)
@@ -4236,7 +4734,8 @@ function restoreWorkspace(backupRaw = null) {
     updateStats();
     if (currentMode !== 'write') renderPreview();
     renderTabs();
-    workspaceLastRaw = localStorage.getItem(WORKSPACE_KEY);
+    if(typeof restoreActiveDocumentPosition==='function')restoreActiveDocumentPosition(null);
+    workspaceLastRaw = primaryRaw;
     workspaceLastPayload = JSON.stringify(workspaceSnapshot());
     workspaceConflictMode = Boolean(backupRaw);
     if (backupRaw) workspaceLastConflictPayload = null;
@@ -4251,14 +4750,16 @@ function restoreWorkspace(backupRaw = null) {
 function availableWorkspaceRecoveries() {
   const results = [];
   try {
+    const primaryRaw=localStorage.getItem(WORKSPACE_KEY);
     for (let index = 0; index < localStorage.length; index++) {
       const key = localStorage.key(index);
       if (!key || !key.startsWith(WORKSPACE_CONFLICT_PREFIX)) continue;
       try {
         const raw = localStorage.getItem(key);
+        if(raw===primaryRaw)continue;
         const data = JSON.parse(raw);
         if (data && Array.isArray(data.tabs) && data.tabs.length) {
-          results.push({key, raw, savedAt: data.savedAt || ''});
+          results.push({key, raw, savedAt: typeof data.savedAt==='string'?data.savedAt:''});
         }
       } catch (error) {
         // One damaged backup must not hide other valid recovery copies.
@@ -4291,7 +4792,11 @@ document.getElementById('btn-recover-workspace').addEventListener('click', () =>
       new Date(backup.savedAt).toLocaleString() + '? Your current workspace will be preserved separately.')) return;
   // Preserve the current primary state before replacing it with the selected backup.
   // A restore should survive a full reload, not merely update the in-memory editor.
-  persistWorkspace();
+  if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+  if(persistWorkspace()!==true){
+    workspaceNotice('Recovery cancelled: current workspace could not be backed up. Export your drafts first.');
+    return;
+  }
   try {
     const primaryRaw = localStorage.getItem(WORKSPACE_KEY);
     if (primaryRaw) {
@@ -4299,6 +4804,11 @@ document.getElementById('btn-recover-workspace').addEventListener('click', () =>
         Date.now().toString(36) + '-' + workspaceWriterId;
       localStorage.setItem(previousKey, primaryRaw);
     }
+    // Preserve this window's actual workspace too, even if its most recent
+    // save went to a separate conflict key instead of the primary.
+    const liveRaw=JSON.stringify({...workspaceSnapshot(),savedAt:new Date().toISOString()});
+    const liveKey=WORKSPACE_CONFLICT_PREFIX+'before-restore-live-'+Date.now().toString(36)+'-'+workspaceWriterId;
+    localStorage.setItem(liveKey,liveRaw);
     if (!restoreWorkspace(backup.raw)) {
       workspaceNotice('Recovery data is invalid. Your current draft was left untouched.');
       return;
@@ -4306,8 +4816,8 @@ document.getElementById('btn-recover-workspace').addEventListener('click', () =>
     workspaceConflictMode = false;
     workspaceLastConflictPayload = null;
     workspaceLastPayload = null;
-    persistWorkspace();
-    if (workspaceConflictMode || workspaceLastPayload === null) {
+    const recoveredPersisted=persistWorkspace();
+    if (recoveredPersisted!==true||workspaceConflictMode || workspaceLastPayload === null) {
       workspaceNotice('The recovered draft is loaded, but could not be made primary. Export it as Markdown.');
     } else {
       workspaceNotice('Recovered draft restored. The previous workspace is stored as a separate backup.');
@@ -4325,17 +4835,18 @@ function markDirty() {
 }
 
 function noteEditorEdit() {
-  markDirty();
-  const tab = getActiveTab();
-  if (tab && !tab.dirty) {
-    tab.dirty = true;
-    renderTabs();
-  }
+  if(editor.readOnly)return;
+  const tab=getActiveTab();if(!tab)return;
+  recordDocumentEdit();
+  const dirty=documentTextIsDirty(tab,editor.value),changed=tab.dirty!==dirty;
+  tab.content=editor.value;tab.dirty=dirty;isDirty=dirty;
+  scheduleWorkspaceSave();
+  if(changed)renderTabs();
 }
 function markClean() {
   isDirty = false;
   lastSavedContent = editor.value;
-  const tab=getActiveTab();if(tab){tab.dirty=false;tab.content=editor.value;}
+  const tab=getActiveTab();if(tab){tab.dirty=false;tab.content=editor.value;rememberSavedDocumentText(tab,editor.value);}
   scheduleWorkspaceSave();
 }
 
@@ -4352,18 +4863,22 @@ function restoreAutosave() {
     const raw = localStorage.getItem(AUTOSAVE_KEY);
     if (!raw) return;
     const data = JSON.parse(raw);
-    if (data.content && data.content !== '') {
+    if (typeof data.content==='string' && data.content !== '') {
       const dt = new Date(data.savedAt).toLocaleTimeString();
       const restore = confirm('An autosaved draft of "' + (data.filename || 'untitled') + '" was found from ' + dt + '.\n\nRestore it?');
       if (restore) {
         editor.value = data.content;
+        const tab=getActiveTab();if(tab){resetDocumentEditHistory(tab);delete tab.savedText;tab.content=editor.value;tab.dirty=true;}
         document.getElementById('filename-input').value = data.filename || 'untitled.txt';
+        markDirty();
         const seedWords = data.content.trim() === '' ? 0 : data.content.trim().split(/\s+/).length;
         seedMilestones(seedWords);
         updateStats();
         if (currentMode !== 'write') renderPreview();
       }
-      localStorage.removeItem(AUTOSAVE_KEY);
+      // Keep the legacy source until a confirmed migration. In particular,
+      // do not delete it on decline or before the new workspace is durable.
+      if(restore && persistWorkspace()===true)localStorage.removeItem(AUTOSAVE_KEY);
     }
   } catch(e) {}
 }
@@ -4395,6 +4910,10 @@ if (!restoreWorkspace()) {
   if (!backups.length || !restoreWorkspace(backups[0].raw)) restoreAutosave();
 }
 persistWorkspace();
+// Restore the writing lock only after document identities and Split View
+// are initialized. Legacy records without tabId can now use the active tab.
+checkJustWrite();
+if(justWriteActive)renderTabs();
 if (!isLeafMobile()) editor.focus();
 
 // ── Welcome message ───────────────────────────────────────
@@ -4574,8 +5093,11 @@ document.getElementById('chk-welcome').addEventListener('change', saveSettings);
         // Erase the 'ba' typed during the sequence
         const ed = document.getElementById('editor');
         const pos = ed.selectionEnd;
-        ed.value = ed.value.substring(0, pos - 2) + ed.value.substring(pos);
-        ed.selectionStart = ed.selectionEnd = pos - 2;
+        if(ed.readOnly||pos<2||ed.value.slice(pos-2,pos).toLowerCase()!=='ba')return;
+        prepareDocumentEdit();
+        ed.setRangeText('',pos-2,pos,'end');
+        noteEditorEdit();updateStats();updateCursor();updateSelection();
+        if(currentMode!=='write')renderPreview();
         // Toggle amber
         if (body.classList.contains('amber-crt')) {
           body.classList.remove('amber-crt');
@@ -4793,7 +5315,7 @@ function showMobileSheet(which) {
     content.replaceChildren();
     content.appendChild(makeMobileSheetButton('Open Markdown file', () => {
       closeMobileSheet();
-      document.getElementById('file-open').click();
+      chooseDocument();
     }));
     content.appendChild(makeMobileSheetButton('Export all as Markdown ZIP', () => {
       closeMobileSheet();

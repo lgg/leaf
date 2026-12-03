@@ -141,26 +141,33 @@ test('autosave is bounded, avoids duplicate writes and isolates a conflicting wi
   const latest = timer.jobs.get(timer.next);
   assert.equal(latest.ms,0); // At max-wait a flush is due immediately.
   latest.cb();
-  assert.equal(writes,1);
+  assert.equal(writes,2);
   assert.equal(JSON.parse(data['leaf-workspace-v1']).tabs[0].content,first.editor.value);
+  assert.equal(data['leaf-workspace-v1'],data['leaf-workspace-conflict-first']);
   a.persistWorkspace();
-  assert.equal(writes,1); // Closing immediately after the flush writes nothing.
+  assert.equal(writes,2); // Closing immediately after the flush writes nothing.
 
   const second = {tabs:[{id:2,name:'b.md',content:'in second window',dirty:true}],
     editor:{value:'in second window'},storage,timer,timers,notice:{hidden:true,textContent:''},
     listeners:{},id:'second'};
   const b = make(second);
   b.persistWorkspace();
-  assert.ok(data['leaf-workspace-v1'].includes('second window'));
-  first.listeners.storage({key:'leaf-workspace-v1',newValue:data['leaf-workspace-v1']});
-  assert.ok(data['leaf-workspace-conflict-first']);
-  assert.ok(data['leaf-workspace-v1'].includes('second window'));
+  assert.ok(data['leaf-workspace-v1'].includes('before'));
+  assert.ok(data['leaf-workspace-conflict-second'].includes('second window'));
+  // An external deletion must not be mistaken for a durable unchanged save.
+  delete data['leaf-workspace-conflict-second'];
+  assert.equal(b.persistWorkspace(),true);
+  assert.ok(data['leaf-workspace-conflict-second'].includes('second window'));
+  delete data['leaf-workspace-v1'];
+  assert.equal(a.persistWorkspace(),true);
+  assert.ok(data['leaf-workspace-conflict-first'].includes('before'));
+  assert.equal(data['leaf-workspace-v1'],undefined);
 });
 
 test('restoring workspace keeps independent labels, filenames and active tab', () => {
   const source = between('function restoreWorkspace(', 'function availableWorkspaceRecoveries()');
   const saved = JSON.stringify({activeTabId:42,version:2,tabs:[
-    {id:8,name:'one.md',content:'A',label:'Work',browserTitle:'First',dirty:false},
+    {id:8,name:'one.md',content:'A\r\nB\rC',label:'Work',browserTitle:'First',dirty:false},
     {id:42,name:'two.md',content:'B',label:'Private',browserTitle:'Browser B',dirty:true}
   ]});
   const store = {getItem:()=>saved};
@@ -181,6 +188,7 @@ test('restoring workspace keeps independent labels, filenames and active tab', (
   );
   assert.equal(recovered.ok,true);
   assert.equal(recovered.tabs.length,2);
+  assert.equal(recovered.tabs[0].content,'A\nB\nC');
   assert.equal(recovered.activeTabId,42);
   assert.equal(recovered.nextTabId,43);
   assert.equal(recovered.tabs[1].label,'Private');
@@ -453,7 +461,7 @@ test('recovery button appears only for valid backups; invalid copies do not bloc
     getItem:key=>entries[key]||null
   };
   const code =
-    "const WORKSPACE_CONFLICT_PREFIX='leaf-workspace-conflict-',localStorage=deps.storage;" +
+    "const WORKSPACE_CONFLICT_PREFIX='leaf-workspace-conflict-',WORKSPACE_KEY='leaf-workspace-v1',localStorage=deps.storage;" +
     "const document={getElementById:()=>deps.container};" +
     source + ';return {availableWorkspaceRecoveries,refreshRecoveryControl};';
   const actions = new Function('deps', code)({storage,container});
@@ -496,16 +504,19 @@ test('restoring a backup preserves the prior primary and writes recovered conten
     "const document={getElementById:id=>id==='btn-recover-workspace'?deps.btn:deps.modal};" +
     "const confirm=()=>true;" +
     "function availableWorkspaceRecoveries(){return [{raw:deps.backup,savedAt:'2026-11-19T09:00:00Z'}]}" +
-    "function persistWorkspace(){if(!workspaceConflictMode){localStorage.setItem(WORKSPACE_KEY,JSON.stringify(deps.state.value));workspaceLastPayload=JSON.stringify(deps.state.value)}}" +
+    "function persistWorkspace(){if(deps.fail)return false;if(!workspaceConflictMode){localStorage.setItem(WORKSPACE_KEY,JSON.stringify(deps.state.value));workspaceLastPayload=JSON.stringify(deps.state.value)}return true}function workspaceSnapshot(){return deps.state.value}" +
     "function restoreWorkspace(raw){deps.state.value=JSON.parse(raw);workspaceConflictMode=true;return true}" +
     "function workspaceNotice(message){deps.notices.push(message)}" +
     "function refreshRecoveryControl(){}" +
     source + ';return deps.btn.handle;';
   const holder={value:state};
-  const click=new Function('deps',code)({storage,btn,modal,backup,state:holder,notices});
-  click();
+  const deps={storage,btn,modal,backup,state:holder,notices,fail:true};
+  const click=new Function('deps',code)(deps);
+  click();assert.equal(holder.value.tabs[0].content,'Old');assert.match(notices[0],/cancelled/);
+  deps.fail=false;click();
   assert.equal(JSON.parse(data['leaf-workspace-v1']).tabs[0].content,'Recovered');
-  assert.equal(Object.keys(data).filter(k=>k.startsWith('leaf-workspace-conflict-before-restore-')).length,1);
+  assert.equal(Object.keys(data).filter(k=>k.startsWith('leaf-workspace-conflict-before-restore-')).length,2);
+  assert.ok(Object.entries(data).some(([k,v])=>k.includes('before-restore-live-')&&JSON.parse(v).tabs[0].content==='Old'));
   assert.equal(modal.style.display,'none');
   assert.ok(notices.some(x=>x.includes('Recovered draft restored')));
 });
@@ -608,14 +619,14 @@ test('valid custom HEX input saves the choice; invalid input does not', () => {
 
 test('GitHub Pages service worker prefers fresh HTML and keeps an offline fallback', () => {
   const sw=fs.readFileSync(path.join(__dirname,'..','sw.js'),'utf8');
-  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v23'"));
+  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v24'"));
   assert.ok(sw.includes("request.mode === 'navigate'"));
   assert.ok(sw.includes("fetch(request).then(response"));
   assert.ok(sw.includes("caches.match('./editor.html')"));
 });
 
 test('fork version matches README, changelog and visible About version', () => {
-  const version='1.13.2-lgg.1';
+  const version='1.13.3-lgg.1';
   const readme=fs.readFileSync(path.join(__dirname,'..','README.md'),'utf8').replace(/\r\n/g, '\n');
   const changelog=fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8');
   assert.ok(html.includes('id="about-current-version">v'+version+'</strong>'));
@@ -1207,13 +1218,13 @@ test('document splits retain canonical editor and expose resize and tab actions'
   assert.match(js,/Remove from split view/);
   assert.match(js,/Exit split view/);
   assert.match(js,/setPointerCapture\(id\)/);
-  assert.match(js,/rememberDocumentSplitPosition\(\);\s*tab\.content = editor\.value/);
+  assert.match(js,/function saveActiveTabState\(\)[\s\S]*?rememberDocumentSplitPosition\(\);[\s\S]*?tab\.content = editor\.value/);
   assert.match(html,/\.document-split-divider/);
 });
 
 test('split controller activates the real editor, preserves drafts and cursor, and never closes a tab when removing a view', () => {
   const controller=between('const MAX_DOCUMENT_SPLITS = 4;', 'function renderTabs() {');
-  const scrollHelpers=between('function getScrollPct(', 'function makeDocumentScrollGuard(');
+  const scrollHelpers=between('function scrollExtent(', 'function makeDocumentScrollGuard(');
   const saveAndSwitch=between('function saveActiveTabState() {','function newTab() {');
   class Node {
     constructor(){
@@ -1230,26 +1241,30 @@ test('split controller activates the real editor, preserves drafts and cursor, a
     remove(){this.isConnected=false;if(this.parentElement)this.parentElement.children=this.parentElement.children.filter(n=>n!==this);}
     setAttribute(){}
     addEventListener(type,cb){(this.events[type]??=[]).push(cb);}
-    emit(type,event={}){for(const cb of this.events[type]||[])cb(event);}
+    removeEventListener(type,cb){this.events[type]=(this.events[type]||[]).filter(fn=>fn!==cb);}
+    setPointerCapture(id){this.capture=id;}
+    hasPointerCapture(id){return this.capture===id;}
+    releasePointerCapture(id){if(this.capture===id)this.capture=null;}
+    emit(type,event={}){for(const cb of [...(this.events[type]||[])])cb({type,...event});}
     setSelectionRange(start,end,direction){this.selectionStart=start;this.selectionEnd=end;this.selectionDirection=direction;}
     focus(){}
   }
   const main=new Node(),scroll=new Node(),editor=new Node(),filename=new Node();
-  main.appendChild(scroll);scroll.appendChild(editor);
+  main.clientWidth=1000;main.appendChild(scroll);scroll.appendChild(editor);
   const document={getElementById:id=>({main,'editor-scroll':scroll,'filename-input':filename}[id]),
     createElement:()=>new Node(),querySelectorAll:()=>[],addEventListener(){}};
   const window={addEventListener(){}};
   const documents=Array.from({length:5},(_,i)=>({id:i+1,name:'file'+(i+1)+'.md',content:'content '+(i+1),dirty:false,handle:null}));
   editor.value=documents[0].content;filename.value=documents[0].name;
   const harness=new Function('document','window','editor','tabs',
-    "let activeTabId=1,nextTabId=6,currentMode='write',justWriteActive=false,isDirty=false,fileHandle=null,lastSavedContent='';"+
-    "function getActiveTab(){return tabs.find(t=>t.id===activeTabId)} function isLeafMobile(){return false}"+
+    "let activeTabId=1,nextTabId=6,currentMode='write',justWriteActive=false,isDirty=false,fileHandle=null,lastSavedContent='',lastScrolledPane='editor';"+
+    "function getActiveTab(){return tabs.find(t=>t.id===activeTabId)} function isLeafMobile(){return false}function recordDocumentEdit(){}function documentTextIsDirty(){return true}"+
     "function seedMilestones(){} function updateStats(){} function renderPreview(){} function scheduleWorkspaceSave(){}"+
     "function updateCursor(){} function updateSelection(){} function renderTabs(){renderDocumentSplits()}"+
     "function setMode(mode){currentMode=mode;renderDocumentSplits()}"+
     scrollHelpers+controller+saveAndSwitch+
     ";return {openDocumentSplit,removeDocumentSplit,exitDocumentSplits,moveDocumentSplit,switchTab,setMode,renderDocumentSplits,"+
-    "state:()=>({ids:documentSplitIds.slice(),active:activeTabId,mirrors:documentSplitMirrors,weights:documentSplitWeights.slice()}),"+
+    "state:()=>({ids:documentSplitIds.slice(),active:activeTabId,mirrors:documentSplitMirrors,weights:documentSplitWeights.slice(),dividers:documentSplitDividers.slice(),resizing:!!documentSplitResize}),"+
     "dirty:()=>{isDirty=true}};")(document,window,editor,documents);
   harness.renderDocumentSplits();
   for(const id of [2,3,4,5])harness.openDocumentSplit(id);
@@ -1265,11 +1280,25 @@ test('split controller activates the real editor, preserves drafts and cursor, a
   assert.equal(editor.scrollTop,17);
   assert.equal(documents[3].content,'unsaved fourth');
   assert.equal(documents[3].dirty,true);
+  const fourth=harness.state().mirrors.get(4).node;
+  fourth.setSelectionRange(2,6,'backward');fourth.scrollTop=31;
   harness.switchTab(4);
   assert.equal(editor.value,'unsaved fourth');
-  assert.equal(editor.selectionStart,3);
-  assert.equal(editor.scrollTop,23);
+  assert.equal(editor.selectionStart,2);
+  assert.equal(editor.selectionEnd,6);
+  assert.equal(editor.selectionDirection,'backward');
+  assert.equal(editor.scrollTop,31);
+  const divider=harness.state().dividers[0];
+  divider.emit('pointerdown',{button:0,isPrimary:true,pointerId:8,clientX:240,preventDefault(){}});
+  assert.equal(harness.state().resizing,true);
+  divider.emit('pointermove',{pointerId:8,clientX:280});
+  const resized=harness.state().weights;
+  assert.ok(resized[0]>resized[1]);
   harness.moveDocumentSplit(4,1,null);
+  assert.equal(harness.state().resizing,false);
+  assert.equal(divider.capture,null);
+  divider.emit('pointermove',{pointerId:8,clientX:800});
+  assert.deepEqual(harness.state().weights,resized);
   assert.deepEqual(harness.state().ids,[4,2,3,1]);
   harness.removeDocumentSplit(4);
   assert.equal(documents.length,5);
@@ -1286,7 +1315,8 @@ test('split controller activates the real editor, preserves drafts and cursor, a
 
 test('split position resets when a document has no saved cursor and hidden views preserve selection', () => {
   const source=between('function captureDocumentSplitPosition(', 'function rememberDocumentSplitPosition(');
-  const {restoreDocumentSplitPosition}=new Function(source+';return {restoreDocumentSplitPosition};')();
+  const scroll=between('function scrollExtent(', 'function makeDocumentScrollGuard(');
+  const {restoreDocumentSplitPosition}=new Function(scroll+source+';return {restoreDocumentSplitPosition};')();
   const node={scrollTop:99,scrollLeft:10,setSelectionRange(a,b,d){this.selection=[a,b,d]}};
   restoreDocumentSplitPosition(node,null);
   assert.deepEqual(node.selection,[0,0,'none']);
@@ -1295,21 +1325,21 @@ test('split position resets when a document has no saved cursor and hidden views
 });
 test('web open never reuses a dirty blank, a real file or readonly help', () => {
   const code=between('function showWebDocument(', 'async function openFileWithHandle(');
-  for(const props of [{dirty:true},{handle:{}},{readonly:true},{content:'   '},{webOpened:true},{name:'named-empty.md'},{}]){
-    const first={id:1,name:props.name||'untitled.txt',content:props.content||'',dirty:!!props.dirty,handle:props.handle||null,readonly:!!props.readonly,webOpened:!!props.webOpened};
+  for(const props of [{dirty:true},{handle:{}},{readonly:true},{content:'   '},{webOpened:true},{webSavePending:true},{name:'named-empty.md'},{}]){
+    const first={id:1,name:props.name||'untitled.txt',content:props.content||'',dirty:!!props.dirty,handle:props.handle||null,readonly:!!props.readonly,webOpened:!!props.webOpened,webSavePending:!!props.webSavePending};
     const docs=[first],editor={value:first.content},filename={value:first.name};
     const fn=new Function('tabs','editor','filename',
       "let active=tabs[0],isDirty=active.dirty,fileHandle=active.handle,currentMode='write';"+
       "const documentSplitPositions=new Map();const document={getElementById:()=>filename};"+
       "function getActiveTab(){return active}function newTab(){active={id:2};tabs.push(active)}"+
-      "function restoreDocumentSplitPosition(){}function seedMilestones(){}function markClean(){isDirty=false}"+
+      "function restoreActiveDocumentPosition(){}function seedMilestones(){}function markClean(){isDirty=false}"+
       "function updateStats(){}function updateCursor(){}function updateSelection(){}function renderTabs(){}"+
       code+";return showWebDocument;")(docs,editor,filename);
-    fn('opened.md','new text',null);
-    const protectedDoc=!!(props.dirty||props.handle||props.readonly||props.content||props.webOpened||props.name);
+    fn('opened.md','new\r\ntext\rline',null);
+    const protectedDoc=!!(props.dirty||props.handle||props.readonly||props.content||props.webOpened||props.webSavePending||props.name);
     assert.equal(docs.length,protectedDoc?2:1);
     if(protectedDoc)assert.equal(first.name,props.name||'untitled.txt');
-    assert.equal(docs[docs.length-1].content,'new text');
+    assert.equal(docs[docs.length-1].content,'new\ntext\nline');
     assert.equal(editor.readOnly,false);
   }
 });
@@ -1383,6 +1413,13 @@ test('native font selectors preserve saved choices across startup, refresh and m
   assert.equal(api.updateSystemFontOptions(['Arial','Fira Code']),2);
   assert.ok(ui.options.some(option=>option.value===second&&option.textContent==='Arial'));
   assert.equal(ui.options.filter(option=>option.value===second).length,1);
+  api.applySavedFontChoice(ui,"'JetBrains Mono', monospace",'--ui-font');
+  api.applySavedFontChoice(editor,"'JetBrains Mono', monospace",'--editor-font');
+  api.updateSystemFontOptions([]);
+  assert.equal(ui.querySelector().hidden,true);
+  api.applySavedFontChoice(ui,second,'--ui-font');
+  assert.equal(ui.querySelector().hidden,false);
+  assert.equal(ui.value,second);
 });
 
 test('split resizing preserves total weights and feasible pixel minimum after window shrink', () => {
@@ -1409,7 +1446,7 @@ test('native font picker rejects unpaired UTF-16 surrogates', () => {
 });
 
 test('deferred scroll restoration is bound to the exact tab, mode and generation', () => {
-  const code=between('function applyScrollPct(', 'function setMode(');
+  const code=between('function scrollExtent(', 'function setMode(');
   const api=new Function(code+";let documentScrollRevision=1,currentMode='split',tab={id:1};function getActiveTab(){return tab}"+
     ";return {applyScrollPct,makeDocumentScrollGuard,getTab:()=>tab,change:()=>{documentScrollRevision++},replace:()=>{tab={id:1}}};")();
   const el={scrollHeight:1000,clientHeight:100,scrollTop:0};
@@ -1427,15 +1464,15 @@ test('web saves reject overlapping operations on the same tab and release the gu
   const picker=()=>new Promise(resolve=>{complete=resolve;});
   let calls=0;
   const save=new Function('tabs','tab','picker','Blob',
-    "const window={showSaveFilePicker:()=>picker()},document={getElementById:()=>({value:'note.md'})};"+
-    "let activeTabId=1,fileHandle=null;const editor={value:'draft'};function getActiveTab(){return tab}"+
+    "const window={showSaveFilePicker:()=>picker(),navigator:{locks:{request:async(name,options,fn)=>fn({})}}},document={getElementById:()=>({value:'note.md'})};"+
+    "let activeTabId=1,fileHandle=null,webSaveInProgress=false,webOpenInProgress=false;const editor={value:'draft'};function getActiveTab(){return tab}function webSaveTargetAvailable(){return true}"+
     "function workspaceNotice(){} function finishDocumentSave(){}"+
     code+";return saveFile;")(tabs,tab,()=>{calls++;return picker()},Blob);
   const first=save();
   assert.equal(await save(),false);assert.equal(calls,1);
-  complete({name:'note.md',createWritable:async()=>({write:async()=>{},close:async()=>{}})});
+  complete({name:'note.md',getFile:async()=>({arrayBuffer:async()=>new Blob(['draft']).arrayBuffer()}),createWritable:async()=>({write:async()=>{},close:async()=>{}})});
   assert.equal(await first,true);assert.equal(tab.webSavePending,false);
-  const second=save();complete({name:'note.md',createWritable:async()=>({write:async()=>{},close:async()=>{}})});
+  const second=save();complete({name:'note.md',getFile:async()=>({arrayBuffer:async()=>new Blob(['draft']).arrayBuffer()}),createWritable:async()=>({write:async()=>{},close:async()=>{}})});
   assert.equal(await second,true);assert.equal(calls,2);
 });
 test('editor and split mirrors use the same configured font weight', () => {
@@ -1446,7 +1483,7 @@ test('editor and split mirrors use the same configured font weight', () => {
 test('inactive document scroll transfers between single and split layouts by proportion', () => {
   const code=between('function captureDocumentSplitMirrorPosition(', 'function activateDocumentSplitMirror(');
   const helpers=between('function captureDocumentSplitPosition(', 'function restoreActiveDocumentPosition(');
-  const scroll=between('function applyScrollPct(', 'function makeDocumentScrollGuard(');
+  const scroll=between('function scrollExtent(', 'function makeDocumentScrollGuard(');
   const api=new Function(helpers+scroll+code+';return {captureDocumentSplitMirrorPosition,restoreDocumentSplitMirrorPosition};')();
   const node={scrollHeight:1000,clientHeight:100,scrollTop:0,scrollLeft:0,selectionStart:2,selectionEnd:3,selectionDirection:'forward',setSelectionRange(a,b,d){this.selectionStart=a;this.selectionEnd=b;this.selectionDirection=d}};
   api.restoreDocumentSplitMirrorPosition(node,{start:4,end:7,scroll:0,left:0,split:false,pct:.75});
@@ -1456,4 +1493,500 @@ test('inactive document scroll transfers between single and split layouts by pro
   assert.equal(position.split,true);
   assert.equal(position.start,4);
   assert.equal(position.end,7);
+});
+
+test('document undo patches round-trip replacements, deletions and Unicode with bounded history', () => {
+  const source=between('const DOCUMENT_HISTORY_LIMIT=', 'function resetDocumentEditHistory(');
+  const api=new Function(source+';return {makeDocumentEditHistory,pushDocumentEdit,stepDocumentEdit};')();
+  const pos=(start,end=start)=>({start,end,direction:'none',scroll:0,left:0});
+  for(const a of ['','hello','aaaa','a😀b','αβγ','one\ntwo'])
+    for(const b of ['','hello!','aa','x😀','日本語','one\nthree'])
+      for(const hint of [0,1,a.length]){
+        const history=api.makeDocumentEditHistory(a,pos(hint));
+        const changed=api.pushDocumentEdit(history,b,pos(b.length));
+        assert.equal(changed,a!==b);
+        assert.equal(history.text,b);
+        if(changed){
+          assert.equal(api.stepDocumentEdit(history,false),true);assert.equal(history.text,a);
+          assert.equal(api.stepDocumentEdit(history,true),true);assert.equal(history.text,b);
+        }
+      }
+  const h=api.makeDocumentEditHistory('',pos(0));
+  for(let i=0;i<200;i++)api.pushDocumentEdit(h,'x'.repeat(i+1),pos(i+1));
+  assert.equal(h.undo.length,128);
+  assert.equal(api.stepDocumentEdit(h,false),true);
+  api.pushDocumentEdit(h,h.text+'new',pos(0));
+  assert.equal(h.redo.length,0);
+  api.pushDocumentEdit(h,'z'.repeat(1024*1024+1),pos(0));
+  assert.equal(h.undo.length,0);assert.equal(h.cost,0);
+});
+test('undo and redo belong to document objects even when IDs or text are identical', () => {
+  const source=between('const DOCUMENT_HISTORY_LIMIT=', '// ── Formatting helpers');
+  const first={id:1,content:'same'},second={id:2,content:'same'},replacement={id:1,content:'recovered'};
+  const editor={value:'same',readOnly:false,selectionStart:4,selectionEnd:4,selectionDirection:'none',scrollTop:0,scrollLeft:0,
+    setSelectionRange(start,end,direction){this.selectionStart=start;this.selectionEnd=end;this.selectionDirection=direction;}};
+  const api=new Function('editor','first',
+    "let active=first,currentMode='write';function getActiveTab(){return active}"+
+    "function noteEditorEdit(){recordDocumentEdit()}function updateStats(){}function updateCursor(){}function updateSelection(){}function renderPreview(){}"+
+    source+";return {prepareDocumentEdit,recordDocumentEdit,runDocumentHistory,resetDocumentEditHistory,"+
+    "switchTo:tab=>{active.content=editor.value;active=tab;editor.value=tab.content;},documentHistoryShortcut};")(editor,first);
+  api.prepareDocumentEdit();editor.value='first edit';api.recordDocumentEdit();
+  api.switchTo(second);api.prepareDocumentEdit();editor.value='second edit';api.recordDocumentEdit();
+  api.switchTo(first);assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'same');
+  api.switchTo(second);assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'same');
+  assert.equal(api.runDocumentHistory(true),true);assert.equal(editor.value,'second edit');
+  api.switchTo(first);assert.equal(api.runDocumentHistory(true),true);assert.equal(editor.value,'first edit');
+  api.switchTo(replacement);editor.value='foreign native undo';
+  assert.equal(api.runDocumentHistory(false),false);assert.equal(editor.value,'recovered');
+  api.resetDocumentEditHistory(replacement);
+  api.prepareDocumentEdit();editor.value='fresh';api.recordDocumentEdit();
+  editor.readOnly=true;assert.equal(api.runDocumentHistory(false),false);assert.equal(editor.value,'recovered');
+  assert.equal(api.documentHistoryShortcut({key:'Z',metaKey:true,shiftKey:true}),'redo');
+  assert.equal(api.documentHistoryShortcut({key:'z',ctrlKey:true,isComposing:true}),null);
+});
+
+test('history keyboard and native beforeinput events use the active document only', () => {
+  const handlers=between("editor.addEventListener('beforeinput',event=>{", "let justPasted = false;");
+  const callbacks={};const actions=[];
+  const editor={addEventListener:(type,fn)=>{callbacks[type]=fn}};
+  new Function('editor','documentHistoryInput','runDocumentHistory','prepareDocumentEdit','staleCompositionInput',handlers)(
+    editor,e=>e.inputType==='historyUndo'?'undo':e.inputType==='historyRedo'?'redo':null,
+    redo=>actions.push(redo?'redo':'undo'),()=>actions.push('prepare'),()=>false);
+  let prevented=0,stopped=0;
+  callbacks.beforeinput({inputType:'historyUndo',cancelable:true,preventDefault(){prevented++}});
+  callbacks.beforeinput({inputType:'historyRedo',cancelable:false});
+  callbacks.input({inputType:'historyRedo',stopImmediatePropagation(){stopped++}});
+  callbacks.beforeinput({inputType:'insertText'});
+  assert.deepEqual(actions,['undo','redo','prepare']);
+  assert.equal(prevented,1);assert.equal(stopped,1);
+});
+
+test('saved baseline is independent per document and unknown recovered drafts remain dirty', () => {
+  const source=between('const documentEditHistories=', 'function historySelection(');
+  const api=new Function(source+';return {rememberSavedDocumentText,documentTextIsDirty};')();
+  const a={},b={},recovered={dirty:true};
+  api.rememberSavedDocumentText(a,'alpha');api.rememberSavedDocumentText(b,'beta');
+  assert.equal(api.documentTextIsDirty(a,'alpha'),false);
+  assert.equal(api.documentTextIsDirty(a,'beta'),true);
+  assert.equal(api.documentTextIsDirty(b,'beta'),false);
+  assert.equal(api.documentTextIsDirty(recovered,''),true);
+  api.rememberSavedDocumentText(a,'new');assert.equal(api.documentTextIsDirty(a,'alpha'),true);
+});
+test('native font catalog rejects control characters before trimming', () => {
+  const source=between('function nativeFontValue(', 'function nativeFontFamily(');
+  const value=new Function(source+';return nativeFontValue;')();
+  assert.equal(value('\nArial'),null);assert.equal(value('Arial\t'),null);
+  assert.equal(value('  Arial  '),'"Arial", sans-serif');
+});
+test('history shortcuts work in non-Latin layouts and do not intercept AltGraph', () => {
+  const source=between('function documentHistoryShortcut(', 'function documentHistoryInput(');
+  const shortcut=new Function(source+';return documentHistoryShortcut;')();
+  assert.equal(shortcut({key:'я',code:'KeyZ',ctrlKey:true}),'undo');
+  assert.equal(shortcut({key:'н',code:'KeyY',ctrlKey:true}),'redo');
+  assert.equal(shortcut({key:'z',code:'KeyZ',ctrlKey:true,getModifierState:()=>true}),null);
+});
+
+test('IME composition is one undo transaction and cannot modify another document', () => {
+  const source=between('const DOCUMENT_HISTORY_LIMIT=', '// ── Formatting helpers');
+  const first={id:1,content:'a',dirty:false},second={id:2,content:'second',dirty:false};
+  const editor={value:'a',readOnly:false,selectionStart:1,selectionEnd:1,selectionDirection:'none',scrollTop:0,scrollLeft:0,
+    setSelectionRange(start,end,direction){this.selectionStart=start;this.selectionEnd=end;this.selectionDirection=direction;}};
+  const api=new Function('editor','first',
+    "let active=first,currentMode='write';function getActiveTab(){return active}"+
+    "function noteEditorEdit(){recordDocumentEdit();active.content=editor.value;active.dirty=documentTextIsDirty(active,editor.value)}"+
+    "function updateStats(){}function updateCursor(){}function updateSelection(){}function renderPreview(){}"+
+    source+";return {startDocumentComposition,endDocumentComposition,leaveDocumentComposition,staleCompositionInput,prepareDocumentEdit,runDocumentHistory,resetDocumentEditHistory,"+
+    "input:text=>{prepareDocumentEdit();editor.value=text;noteEditorEdit()},switchTo:tab=>{leaveDocumentComposition();active=tab;editor.value=tab.content;}};")(editor,first);
+  api.startDocumentComposition();
+  api.input('an');api.input('ani');api.input('a日');
+  api.endDocumentComposition();
+  assert.equal(api.staleCompositionInput({inputType:'insertFromComposition'}),false);
+  api.switchTo(second);
+  assert.equal(api.staleCompositionInput({inputType:'insertFromComposition'}),true);
+  api.switchTo(first);
+  assert.equal(api.staleCompositionInput({inputType:'insertFromComposition'}),true);
+  assert.equal(first.content,'a日');
+  assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'a');assert.equal(first.dirty,false);
+  assert.equal(api.runDocumentHistory(true),true);assert.equal(editor.value,'a日');
+  api.startDocumentComposition();api.input('a日本');
+  editor.value='foreign native history';
+  assert.equal(api.runDocumentHistory(false),false);
+  assert.equal(editor.value,'a日本');
+  api.switchTo(second);
+  assert.equal(api.staleCompositionInput({isComposing:true}),true);
+  assert.equal(api.staleCompositionInput({inputType:'insertText'}),false);
+  api.endDocumentComposition();
+  assert.equal(api.staleCompositionInput({inputType:'insertFromComposition'}),true);
+  assert.equal(api.staleCompositionInput({inputType:'insertText'}),false);
+  assert.equal(editor.value,'second');
+  api.startDocumentComposition();
+  assert.equal(api.staleCompositionInput({isComposing:true}),false);
+  api.endDocumentComposition();
+  api.switchTo(first);
+  assert.equal(editor.value,'a日本');
+  assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'a日');
+  api.startDocumentComposition();api.leaveDocumentComposition();api.resetDocumentEditHistory(first);
+  assert.equal(api.staleCompositionInput({inputType:'insertFromComposition'}),true);
+  api.startDocumentComposition();assert.equal(api.staleCompositionInput({isComposing:true}),false);
+  api.endDocumentComposition();
+});
+
+test('preview scroll is isolated per document and survives editor mirror snapshots', () => {
+  const pos=between('function captureDocumentSplitPosition(', 'function resetDocumentSplitWorkspace(');
+  const scroll=between('function scrollExtent(', 'function makeDocumentScrollGuard(');
+  const mirror=between('function captureDocumentSplitMirrorPosition(', 'function activateDocumentSplitMirror(');
+  const editor={scrollHeight:1000,clientHeight:100,scrollTop:90,scrollLeft:0,selectionStart:2,selectionEnd:3,selectionDirection:'forward',setSelectionRange(a,b,d){this.selectionStart=a;this.selectionEnd=b;this.selectionDirection=d}};
+  const outer={scrollHeight:100,clientHeight:100,scrollTop:0};
+  const preview={scrollHeight:1000,clientHeight:100,scrollTop:450};
+  const api=new Function('editor','documentSplitScroll','preview',
+    "let currentMode='preview',activeTabId=1,scrollSynced=false,documentSplitRenderedVisible=false,lastScrolledPane='editor';"+
+    "const documentSplitPositions=new Map();function getActiveTab(){return {id:activeTabId}}function documentSplitsVisible(){return false}"+
+    scroll+pos+mirror+";return {rememberDocumentSplitPosition,restoreActiveDocumentPosition,storeDocumentSplitMirrorPosition,positions:documentSplitPositions,switchTo:id=>{activeTabId=id}};")(editor,outer,preview);
+  api.rememberDocumentSplitPosition();assert.equal(api.positions.get(1).previewPct,.5);
+  api.switchTo(2);api.restoreActiveDocumentPosition(api.positions.get(2));assert.equal(preview.scrollTop,0);
+  preview.scrollTop=180;api.rememberDocumentSplitPosition();assert.equal(api.positions.get(2).previewPct,.2);
+  api.storeDocumentSplitMirrorPosition(1,editor);assert.equal(api.positions.get(1).previewPct,.5);
+  api.switchTo(1);api.restoreActiveDocumentPosition(api.positions.get(1));assert.equal(preview.scrollTop,450);
+});
+test('real edit notifications keep the current tab content and dirty flag synchronized through undo', () => {
+  const history=between('const DOCUMENT_HISTORY_LIMIT=', '// ── Formatting helpers');
+  const dirty=between('function noteEditorEdit()', 'function markClean()');
+  const tab={content:'original',dirty:false};
+  const editor={value:'original',readOnly:false,selectionStart:8,selectionEnd:8,selectionDirection:'none',scrollTop:0,scrollLeft:0,
+    setSelectionRange(start,end,direction){this.selectionStart=start;this.selectionEnd=end;this.selectionDirection=direction;}};
+  const api=new Function('editor','tab',
+    "let isDirty=false,currentMode='write',renderCount=0;function getActiveTab(){return tab}function scheduleWorkspaceSave(){}"+
+    "function renderTabs(){renderCount++}function updateStats(){}function updateCursor(){}function updateSelection(){}function renderPreview(){}"+
+    history+dirty+";return {prepareDocumentEdit,noteEditorEdit,runDocumentHistory,isDirty:()=>isDirty,renderCount:()=>renderCount};")(editor,tab);
+  api.prepareDocumentEdit();editor.value='edited';api.noteEditorEdit();
+  assert.equal(tab.content,'edited');assert.equal(api.isDirty(),true);assert.equal(tab.dirty,true);
+  api.runDocumentHistory(false);assert.equal(tab.content,'original');assert.equal(api.isDirty(),false);assert.equal(tab.dirty,false);
+  api.runDocumentHistory(true);assert.equal(tab.content,'edited');assert.equal(api.isDirty(),true);
+  assert.equal(api.renderCount(),3);
+});
+
+test('mode changes preserve independent editor and preview positions when sync is disabled', () => {
+  const source=between('function modeScrollPositions(', 'function makeDocumentScrollGuard(');
+  const fn=new Function(source+';return modeScrollPositions;')();
+  const position={pct:.2,previewPct:.8};
+  assert.deepEqual(fn(position,'split',false,'preview'),{editorPct:.2,previewPct:.8});
+  assert.deepEqual(fn(position,'split',true,'editor'),{editorPct:.2,previewPct:.2});
+  assert.deepEqual(fn(position,'split',true,'preview'),{editorPct:.8,previewPct:.8});
+  assert.deepEqual(fn({pct:.3},'write',false,'editor'),{editorPct:.3,previewPct:.3});
+});
+test('programmatic scroll events do not steal ownership or block an immediate reverse gesture', () => {
+  const source=between('function scrollExtent(', 'function makeDocumentScrollGuard(');
+  const handlers=between('// Ignore only the scroll events caused by our own writes.', 'function updateSyncIcon()');
+  const makeNode=()=>({scrollTop:0,scrollHeight:1000,clientHeight:100,events:{},addEventListener(type,fn){this.events[type]=fn}});
+  const editor=makeNode(),preview=makeNode(),outer=makeNode(),button=makeNode();
+  outer.scrollHeight=outer.clientHeight;
+  const document={getElementById:id=>({editor,preview,'editor-scroll':outer,'btn-sync-scroll':button}[id])};
+  const state=new Function('document',"let currentMode='split',scrollSynced=true,lastScrolledPane='editor',documentScrollRevision=0;function updateSyncIcon(){}function saveSettings(){}"+source+handlers+";return {last:()=>lastScrolledPane,write:writeDocumentScroll};")(document);
+  editor.scrollTop=180;editor.events.scroll();assert.equal(preview.scrollTop,180);assert.equal(state.last(),'editor');
+  preview.events.scroll();assert.equal(state.last(),'editor');
+  preview.scrollTop=540;preview.events.scroll();assert.equal(editor.scrollTop,540);assert.equal(state.last(),'preview');
+  editor.events.scroll();assert.equal(state.last(),'preview');
+  state.write(preview,360);preview.scrollTop=720;preview.events.scroll();assert.equal(editor.scrollTop,720);
+  button.events.click();editor.scrollTop=90;editor.events.scroll();assert.equal(preview.scrollTop,720);
+  button.events.click();assert.equal(preview.scrollTop,90);
+});
+test('split mirrors share selection and CRT typography with the canonical editor', () => {
+  assert.match(html,/#editor::selection, \.document-split-text::selection/);
+  for(const theme of ['body[data-theme="terminal"]','body[data-theme="terminal"].crt-on','body[data-theme="terminal"].amber-crt']){
+    assert.ok(html.includes(theme+' .document-split-text,'));
+  }
+});
+
+test('synchronized preview restores the real last scroll source even with a short editor', () => {
+  const source=between('function scrollExtent(', 'function makeDocumentScrollGuard(')+between('function captureDocumentSplitPosition(', 'function resetDocumentSplitWorkspace(');
+  const editor={scrollHeight:100,clientHeight:100,scrollTop:0,scrollLeft:0,setSelectionRange(){}};
+  const outer={scrollHeight:100,clientHeight:100,scrollTop:0};
+  const preview={scrollHeight:1000,clientHeight:100,scrollTop:0};
+  const restore=new Function('editor','documentSplitScroll','preview',"let currentMode='split',scrollSynced=true,lastScrolledPane='editor';function documentSplitsVisible(){return false}"+source+";return restoreActiveDocumentPosition;")(editor,outer,preview);
+  restore({pct:0,previewPct:.7,lastScrolledPane:'preview',split:false,editorMode:'split'});
+  assert.equal(preview.scrollTop,630);
+  editor.scrollHeight=1000;
+  restore({pct:.3,previewPct:.7,lastScrolledPane:'preview',split:false,editorMode:'split'});
+  assert.equal(editor.scrollTop,630);assert.equal(preview.scrollTop,630);
+});
+
+test('web open finalizes IME before reusing a tab and resets all view positions after rendering', () => {
+  const code=between('function showWebDocument(', 'async function openFileWithHandle(');
+  const first={id:1,name:'untitled.txt',content:'',dirty:false},tabs=[first],editor={value:''},filename={},order=[];
+  const open=new Function('tabs','editor','filename','order',
+    "let active=tabs[0],isDirty=false,fileHandle=null,currentMode='preview';const documentSplitPositions=new Map();const document={getElementById:()=>filename};"+
+    "function getActiveTab(){return active}function leaveDocumentComposition(){editor.value='日';active.content='日';active.dirty=true;isDirty=true}"+
+    "function newTab(){active={id:2};tabs.push(active);editor.value='';isDirty=false}"+
+    "function seedMilestones(){}function markClean(){isDirty=false}function updateStats(){}function updateCursor(){}function updateSelection(){}"+
+    "function renderPreview(){order.push('preview')}function renderTabs(){order.push('tabs')}function restoreActiveDocumentPosition(pos){order.push(pos)}"+
+    code+";return showWebDocument;")(tabs,editor,filename,order);
+  open('new.md','new text',null);
+  assert.equal(first.content,'日');assert.equal(first.dirty,true);assert.equal(tabs.length,2);
+  assert.deepEqual(order,['preview','tabs',null]);
+});
+
+test('close refuses to discard a document while its save is pending', async () => {
+  const code=between('async function closeTab(', "document.getElementById('btn-new-tab')");
+  for(const flag of ['webSavePending','nativeSavePending']){
+    const tab={id:1,name:'draft.md',dirty:false,[flag]:1},notices=[];
+    const close=new Function('tabs','workspaceNotice',"let activeTabId=1;"+code+";return closeTab;")([tab],s=>notices.push(s));
+    await close(1);assert.equal(notices.length,1);assert.match(notices[0],/being saved/);
+  }
+});
+
+test('split headers expand for large interface fonts without clipping the title', () => {
+  assert.match(html,/\.document-split-header\s*\{[^}]*flex:0 0 auto; min-height:32px/);
+});
+test('editor formatting respects active composition, AltGraph and selected ranges', () => {
+  const handlers=between("editor.addEventListener('keydown', e => {", "// ── Autohide toolbar");
+  const editor={value:'- selected',selectionStart:2,selectionEnd:10,readOnly:false,events:{},addEventListener(type,fn){this.events[type]=fn},
+    setRangeText(value,start,end){this.value=this.value.slice(0,start)+value+this.value.slice(end);this.selectionStart=this.selectionEnd=start+value.length}};
+  const tab={};let edits=0,previews=0,prevented=0;
+  const api=new Function('editor','tab','noteEditorEdit','renderPreview',
+    "let currentMode='split',documentComposition=null,smartPunctEnabled=true;function getActiveTab(){return tab}function documentHistoryShortcut(){return null}function prepareDocumentEdit(){}function updateStats(){}function updateCursor(){}function updateSelection(){}"+
+    handlers+";return {compose:()=>documentComposition={owner:tab,committed:false},finish:()=>documentComposition=null};")(editor,tab,()=>edits++,()=>previews++);
+  const fire=(key,extra={})=>editor.events.keydown({key,preventDefault(){prevented++},...extra});
+  fire('Enter');assert.equal(prevented,0);assert.equal(editor.value,'- selected');
+  fire('-');assert.equal(prevented,0);
+  api.compose();fire('Tab');assert.equal(prevented,0);api.finish();
+  fire('b',{ctrlKey:true,getModifierState:()=>true});assert.equal(prevented,0);
+  fire('Tab');assert.equal(editor.value,'-   ');assert.equal(edits,1);assert.equal(previews,1);
+});
+test('resize into a compact viewport exits Markdown side-by-side mode', () => {
+  const controller=between("window.addEventListener('resize',()=>{\n  cancelDocumentSplitResize()", 'function renderTabs() {');
+  let resize,calls=[];
+  const window={addEventListener(type,fn){resize=fn}};
+  const api=new Function('window','calls',"let currentMode='split',mobile=true,documentSplitDrag=null;function cancelDocumentSplitResize(){}function closeDocumentSplitMenu(){}function isLeafMobile(){return mobile}function setMode(mode){calls.push(mode);currentMode=mode}function renderDocumentSplits(){calls.push('render')}"+controller+";return {wide:()=>mobile=false};")(window,calls);
+  resize();assert.deepEqual(calls,['preview']);
+  api.wide();resize();assert.deepEqual(calls,['preview','render']);
+});
+
+test('changing typography preserves each visible pane scroll independently without moving the caret', () => {
+  const helper=between('function applyDocumentTypography(', 'function splitLayoutAvailable(');
+  const scroll=between('function scrollExtent(', 'function makeDocumentScrollGuard(');
+  const makeNode=(top,height=1000)=>({scrollTop:top,scrollHeight:height,clientHeight:100,selectionStart:2,selectionEnd:5,isConnected:true});
+  const editor=makeNode(180),outer=makeNode(0,100),preview=makeNode(450),mirror=makeNode(720);
+  const values={};
+  const document={documentElement:{style:{getPropertyValue:k=>values[k]||'',setProperty(k,v){values[k]=v;editor.scrollHeight=1900;preview.scrollHeight=1900;mirror.scrollHeight=1900;}}}};
+  const api=new Function('document','editor','documentSplitScroll','preview','mirror',
+    "let currentMode='split',documentScrollRevision=0;const documentSplitMirrors=new Map([[2,{node:mirror}]]);"+
+    scroll+helper+";return {applyDocumentTypography,consumeDocumentScrollWrite,revision:()=>documentScrollRevision};")(document,editor,outer,preview,mirror);
+  api.applyDocumentTypography({'--editor-font':'Arial','--editor-weight':'400'});
+  assert.equal(editor.scrollTop,360);assert.equal(preview.scrollTop,900);assert.equal(mirror.scrollTop,1440);
+  assert.equal(editor.selectionStart,2);assert.equal(editor.selectionEnd,5);
+  assert.equal(api.revision(),1);assert.equal(api.consumeDocumentScrollWrite(editor),true);
+  assert.equal(api.consumeDocumentScrollWrite(preview),true);assert.equal(api.consumeDocumentScrollWrite(mirror),true);
+  api.applyDocumentTypography({'--editor-font':'Arial','--editor-weight':'400'});assert.equal(api.revision(),1);
+});
+
+test('hidden document positions adapt to font reflow and preserve preview ownership', () => {
+  const pos=between('function captureDocumentSplitPosition(', 'function resetDocumentSplitWorkspace(');
+  const scroll=between('function scrollExtent(', 'function makeDocumentScrollGuard(');
+  const mirror=between('function captureDocumentSplitMirrorPosition(', 'function activateDocumentSplitMirror(');
+  const node=(height,top=0)=>({scrollHeight:height,clientHeight:100,scrollTop:top,scrollLeft:0,selectionStart:2,selectionEnd:5,setSelectionRange(a,b){this.selectionStart=a;this.selectionEnd=b}});
+  const editor=node(1000,225),outer=node(100),preview=node(1000,720),inactive=node(1900);
+  const api=new Function('editor','documentSplitScroll','preview',"let currentMode='write',activeTabId=1,scrollSynced=true,documentSplitRenderedVisible=false,lastScrolledPane='editor';const documentSplitPositions=new Map();function getActiveTab(){return {id:activeTabId}}function documentSplitsVisible(){return false}"+scroll+pos+mirror+";return {rememberDocumentSplitPosition,restoreActiveDocumentPosition,restoreDocumentSplitMirrorPosition,positions:documentSplitPositions,mode:m=>currentMode=m};")(editor,outer,preview);
+  api.rememberDocumentSplitPosition();const saved=api.positions.get(1);
+  editor.scrollHeight=1900;api.restoreActiveDocumentPosition(saved);assert.equal(editor.scrollTop,450);
+  assert.equal(editor.selectionStart,2);assert.equal(editor.selectionEnd,5);
+  api.restoreDocumentSplitMirrorPosition(inactive,{split:true,extent:900,scroll:225,pct:.25,start:2,end:5});
+  assert.equal(inactive.scrollTop,450);
+  api.mode('preview');api.rememberDocumentSplitPosition();
+  const fromPreview=api.positions.get(1);assert.equal(fromPreview.lastViewMode,'preview');
+  assert.equal(fromPreview.lastScrolledPane,'preview');
+  api.mode('split');api.restoreActiveDocumentPosition(fromPreview);
+  assert.equal(preview.scrollTop,720);assert.equal(editor.scrollTop,1440);
+});
+test('scroll percentages clamp rubber-band overscroll and invalid extents', () => {
+  const fn=new Function(between('function scrollExtent(', 'const documentScrollWrites=')+';return getScrollPct;')();
+  const node={scrollHeight:1000,clientHeight:100,scrollTop:-100},outer={scrollHeight:100,clientHeight:100,scrollTop:0};
+  assert.equal(fn(node,outer),0);node.scrollTop=1000;assert.equal(fn(node,outer),1);
+  node.scrollHeight=NaN;assert.equal(fn(node,outer),0);
+});
+
+test('Just Write expires without typing and restores split eligibility even when storage is unavailable', () => {
+  const source=between('const JUST_WRITE_KEY', 'function checkJustWriteRelease(');
+  const elements=new Map();const get=id=>{if(!elements.has(id))elements.set(id,{checked:false,disabled:false});return elements.get(id)};
+  const classes=new Set(),document={body:{classList:{add:k=>classes.add(k),remove:k=>classes.delete(k)}},getElementById:get};
+  const data={},localStorage={getItem:k=>data[k]||null,setItem:(k,v)=>data[k]=v,removeItem:k=>delete data[k]};
+  let now=1000,next=0,renders=0;const jobs=new Map(),timer={setTimeout(fn,ms){const id=++next;jobs.set(id,{fn,ms});return id},clearTimeout:id=>jobs.delete(id)};
+  const api=new Function('document','localStorage','timer','clock','renderTabs',
+    "const Date={now:clock},editor={value:'draft'},activeTabId=9,setTimeout=timer.setTimeout,clearTimeout=timer.clearTimeout;"+
+    source+";return {activateJustWrite,checkJustWrite,deactivateJustWrite,active:()=>justWriteActive,owner:()=>justWriteTabId};")(document,localStorage,timer,()=>now,()=>renders++);
+  api.checkJustWrite();assert.equal(jobs.size,0);
+  api.activateJustWrite();assert.equal(api.active(),true);assert.equal(jobs.size,1);assert.equal(classes.has('just-write'),true);
+  now+=30*60*1000;const job=[...jobs.values()][0];jobs.clear();job.fn();
+  assert.equal(api.active(),false);assert.equal(classes.has('just-write'),false);assert.equal(renders,2);
+  data['leaf-just-write-state']=JSON.stringify({until:now+1000,wordStart:0});
+  api.checkJustWrite();assert.equal(api.owner(),9);assert.equal(jobs.size,1);api.deactivateJustWrite(null,false);
+  localStorage.setItem=()=>{throw Error('blocked')};localStorage.removeItem=()=>{throw Error('blocked')};
+  api.activateJustWrite();assert.equal(api.active(),true);now+=30*60*1000;
+  const last=[...jobs.values()][0];jobs.clear();last.fn();assert.equal(api.active(),false);
+});
+
+test('workspace snapshots reconcile unreported editor changes before replacing the saved baseline', () => {
+  const snapshot=between('function saveActiveTabState() {','function switchTab(');
+  const history=between('const DOCUMENT_HISTORY_LIMIT=', '// ── Formatting helpers');
+  const dirty=between('function noteEditorEdit()', 'function markClean()');
+  const tab={id:1,content:'original',dirty:false};
+  const editor={value:'original',readOnly:false,selectionStart:8,selectionEnd:8,selectionDirection:'none',scrollTop:0,scrollLeft:0,setSelectionRange(){}};
+  const api=new Function('editor','tab',"let isDirty=false,currentMode='write',fileHandle=null;const document={getElementById:()=>({value:'note.md'})};function getActiveTab(){return tab}function rememberDocumentSplitPosition(){}function scheduleWorkspaceSave(){}function renderTabs(){}function updateStats(){}function updateCursor(){}function updateSelection(){}function renderPreview(){}"+history+dirty+snapshot+";return {saveActiveTabState,runDocumentHistory,isDirty:()=>isDirty};")(editor,tab);
+  editor.value='new draft';api.saveActiveTabState();
+  assert.equal(tab.content,'new draft');assert.equal(tab.savedText,'original');assert.equal(tab.dirty,true);assert.equal(api.isDirty(),true);
+  assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'original');assert.equal(tab.dirty,false);
+});
+test('web Save As refuses another tab file identity and serializes writes across documents', async () => {
+  const identity=between('async function findWebHandleOwner(', '// File writes');
+  const save=between('async function saveFile()', '// When opening a file');
+  const first={id:1,content:'draft',dirty:true},second={id:2,content:'other',dirty:false,handle:{key:'same'}};
+  const notices=[];let writes=0,resolvePicker;
+  const handle={key:'same',name:'other.md',async isSameEntry(other){return other.key===this.key},async createWritable(){writes++;return {write:async()=>{},close:async()=>{}}}};
+  const picker=()=>new Promise(resolve=>{resolvePicker=resolve});
+  const api=new Function('tabs','picker','notices','Blob',"let activeTabId=1,webSaveInProgress=false,webOpenInProgress=false,fileHandle=null;const window={showSaveFilePicker:picker,navigator:{locks:{request:async(name,options,fn)=>fn({})}}},editor={value:'draft'},document={getElementById:()=>({value:'draft.md'})};function getActiveTab(){return tabs.find(t=>t.id===activeTabId)}function workspaceNotice(s){notices.push(s)}function finishDocumentSave(){throw Error('must not save')}"+identity+save+";return {saveFile,active:id=>activeTabId=id};")([first,second],picker,notices,Blob);
+  const pending=api.saveFile();api.active(2);assert.equal(await api.saveFile(),false);
+  resolvePicker(handle);assert.equal(await pending,false);assert.equal(writes,0);assert.equal(first.dirty,true);assert.equal(second.content,'other');
+  assert.match(notices[1],/already open/);
+});
+test('entering Markdown split from write or preview sets the actual scroll owner and retires IME before hiding', () => {
+  const src=between('function setMode(mode)', "document.getElementById('mode-select').addEventListener");
+  const mode=between('function modeScrollPositions(', 'function makeDocumentScrollGuard(');
+  const calls=[],node={style:{},classList:{add(){},remove(){}},scrollHeight:1000,clientHeight:100,scrollTop:0};
+  const document={body:{classList:node.classList},getElementById:()=>node};
+  const api=new Function('document','preview','calls',"let currentMode='write',lastScrolledPane='preview',scrollSynced=true,activeTabId=1,documentScrollRevision=0;const documentSplitPositions=new Map([[1,{pct:.2,previewPct:.8}]]);function isLeafMobile(){return false}function rememberDocumentSplitPosition(){}function leaveDocumentComposition(){calls.push('ime')}function makeDocumentScrollGuard(){return ()=>true}function getActiveTab(){return {id:1}}function updateMobileModeButton(){}function renderDocumentSplits(){}function renderPreview(){}function applyScrollPct(){}function requestAnimationFrame(){}"+mode+src+";return {setMode,last:()=>lastScrolledPane};")(document,node,calls);
+  api.setMode('split');assert.equal(api.last(),'editor');api.setMode('preview');assert.deepEqual(calls,['ime']);api.setMode('split');assert.equal(api.last(),'preview');
+});
+
+test('late save completion records unreported changes without replacing prior undo history', () => {
+  const history=between('const DOCUMENT_HISTORY_LIMIT=', '// ── Formatting helpers');
+  const save=between('function finishDocumentSave(', 'async function saveFile()');
+  const dirty=between('function noteEditorEdit()', 'function markClean()');
+  const tab={id:1,content:'original',dirty:false};
+  const editor={value:'original',readOnly:false,selectionStart:8,selectionEnd:8,selectionDirection:'none',scrollTop:0,scrollLeft:0,setSelectionRange(){}};
+  const api=new Function('editor','tab',"const tabs=[tab],document={getElementById:()=>({value:''})};let activeTabId=1,currentMode='write',isDirty=false,fileHandle=null;function getActiveTab(){return tab}function scheduleWorkspaceSave(){}function renderTabs(){}function updateStats(){}function updateCursor(){}function updateSelection(){}function renderPreview(){}function flashSaved(){}function markDirty(){isDirty=true}function markClean(){isDirty=false}"+history+dirty+save+";return {prepareDocumentEdit,noteEditorEdit,finishDocumentSave,runDocumentHistory};")(editor,tab);
+  api.prepareDocumentEdit();editor.value='first edit';api.noteEditorEdit();
+  editor.value='unreported second edit';api.finishDocumentSave(1,'first edit',null,'note.md',tab);
+  assert.equal(tab.dirty,true);assert.equal(tab.savedText,'first edit');
+  assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'first edit');assert.equal(tab.dirty,false);
+  assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'original');assert.equal(tab.dirty,true);
+});
+test('beforeinput after an unreported mutation preserves earlier undo entries', () => {
+  const source=between('const DOCUMENT_HISTORY_LIMIT=', '// ── Formatting helpers');
+  const tab={content:'a',dirty:false};
+  const editor={value:'a',readOnly:false,selectionStart:1,selectionEnd:1,selectionDirection:'none',scrollTop:0,scrollLeft:0,setSelectionRange(){}};
+  const api=new Function('editor','tab',"let currentMode='write';function getActiveTab(){return tab}function noteEditorEdit(){recordDocumentEdit();tab.content=editor.value;tab.dirty=documentTextIsDirty(tab,editor.value)}function updateStats(){}function updateCursor(){}function updateSelection(){}function renderPreview(){}"+source+";return {prepareDocumentEdit,noteEditorEdit,runDocumentHistory};")(editor,tab);
+  api.prepareDocumentEdit();editor.value='ab';api.noteEditorEdit();
+  editor.value='abc';api.prepareDocumentEdit();editor.value='abcd';api.noteEditorEdit();
+  for(const expected of ['abc','ab','a']){assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,expected)}
+  assert.equal(tab.dirty,false);
+});
+test('native file identity comparison ignores a handle replaced during asynchronous verification', async () => {
+  const source=between('async function findWebHandleOwner(', 'async function webSaveTargetAvailable(');
+  const old={},tab={handle:old},tabs=[tab];let complete;
+  const handle={isSameEntry:()=>new Promise(resolve=>complete=resolve)};
+  const find=new Function('tabs',source+';return findWebHandleOwner;')(tabs);
+  const pending=find(handle,null);tab.handle={};complete(true);assert.equal(await pending,null);
+});
+test('black theme font preset uses the same scroll-preserving typography path', () => {
+  const source=between("document.getElementById('theme-select').addEventListener('change', function()", '// CRT toggle in settings');
+  let change;const calls=[];const select={value:"'Open Sans', Arial, sans-serif"};
+  const document={body:{dataset:{},classList:{remove(){}}},documentElement:{dataset:{}},getElementById:id=>id==='settings-font-select'?select:{addEventListener(type,fn){change=fn}}};
+  new Function('document','calls',"function nativeFontFamily(){return null}function applyDocumentTypography(styles){calls.push(styles)}function applyCustomColors(){}function clearCustomColors(){}function syncThemeUI(){}function updateAboutLinkColor(){}function saveSettings(){}"+source)(document,calls);
+  change.call({value:'black'});assert.equal(select.value,"'iAWriterMonoS', monospace");assert.deepEqual(calls,[{'--editor-font':select.value,'--editor-weight':'700'}]);
+});
+
+test('close snapshots late input both before prompt and after a save resolves', async () => {
+  const code=between('async function closeTab(', "document.getElementById('btn-new-tab')");
+  const tab={id:1,name:'note.md',content:'old',dirty:false};
+  const notices=[];let prompts=0,phase=0;
+  const run=new Function('tabs','confirm','workspaceNotice',"let activeTabId=1,isDirty=false,phase=0;function switchTab(){}function saveActiveTabState(){tabs[0].content='late edit '+(++phase);tabs[0].dirty=true;isDirty=true}async function saveFile(){tabs[0].dirty=false;isDirty=false;return true}"+code+";return closeTab;")([tab],()=>{prompts++;return true},s=>notices.push(s));
+  await run(1);assert.equal(prompts,1);assert.equal(tab.content,'late edit 2');assert.equal(tab.dirty,true);assert.match(notices[0],/changed during saving/);
+});
+test('web save refuses stale disk bytes and unconfirmed browser downloads', async () => {
+  const code=between('async function saveFile()', '// When opening a file');
+  const bytes=new Uint8Array([65]),tab={id:1,content:'draft',dirty:true,webDiskBytes:bytes};
+  let writes=0,downloads=0,completed=0;const notices=[];
+  const handle={getFile:async()=>({arrayBuffer:async()=>new Uint8Array([66]).buffer}),createWritable:async()=>{writes++;throw Error('must not write')}};
+  const api=new Function('tab','handle','notices','Blob','download','complete',"const tabs=[tab],window={navigator:{locks:{request:async(name,options,fn)=>fn({})}}},document={getElementById:()=>({value:'note.md'}),createElement:()=>({click:download})},URL={createObjectURL:()=>'',revokeObjectURL(){}},setTimeout=()=>{};let activeTabId=1,fileHandle=handle,webSaveInProgress=false,webOpenInProgress=false;const editor={value:'draft'};function getActiveTab(){return tab}function workspaceNotice(s){notices.push(s)}function webSaveTargetAvailable(){return true}function finishDocumentSave(){complete()}"+code+";return {saveFile,detach:()=>fileHandle=null};")(tab,handle,notices,Blob,()=>downloads++,()=>completed++);
+  assert.equal(await api.saveFile(),false);assert.equal(writes,0);assert.match(notices[0],/changed/);
+  api.detach();assert.equal(await api.saveFile(),false);assert.equal(downloads,1);assert.equal(completed,0);assert.equal(tab.dirty,true);
+});
+
+test('web open and save are mutually exclusive and repeat opening preserves existing document identity', async () => {
+  const identity=between('async function findWebHandleOwner(', '// File writes');
+  const open=between('async function openFileWithHandle(', 'function syncTabName()');
+  const original={id:1,handle:{key:'same'},content:'draft',dirty:true};
+  const tabs=[original],notices=[];let picked,switched=0,opened=0;
+  const handle={key:'same',isSameEntry:async other=>other.key==='same',getFile:async()=>({name:'note.md',arrayBuffer:async()=>new Uint8Array([65]).buffer})};
+  const api=new Function('tabs','picker','notices','switcher','show','TextDecoder',"const window={showOpenFilePicker:picker};let webOpenInProgress=false,webSaveInProgress=false;function workspaceNotice(s){notices.push(s)}function switchTab(id){switcher(id)}function showWebDocument(){show()}function getActiveTab(){return tabs[0]}"+identity+open+";return {openFileWithHandle,busy:()=>webOpenInProgress};")(tabs,()=>new Promise(resolve=>picked=resolve),notices,id=>switched=id,()=>opened++,TextDecoder);
+  const pending=api.openFileWithHandle();assert.equal(api.busy(),true);assert.equal(await api.openFileWithHandle(),true);
+  picked([handle]);assert.equal(await pending,true);assert.equal(api.busy(),false);assert.equal(switched,1);assert.equal(opened,0);assert.equal(original.content,'draft');
+});
+test('web save aborts staged bytes if disk changes during writing', async () => {
+  const code=between('async function saveFile()', '// When opening a file');
+  const tab={id:1,content:'draft',dirty:true,webDiskBytes:new Uint8Array([65])};
+  let reads=0,aborts=0,closes=0;const notices=[];
+  const handle={getFile:async()=>({arrayBuffer:async()=>new Uint8Array([++reads===1?65:66]).buffer}),createWritable:async()=>({write:async()=>{},abort:async()=>{aborts++},close:async()=>{closes++}})};
+  const save=new Function('tab','handle','notices','Blob',"const tabs=[tab],window={navigator:{locks:{request:async(name,options,fn)=>fn({})}}},document={getElementById:()=>({value:'note.md'})};let activeTabId=1,fileHandle=handle,webSaveInProgress=false,webOpenInProgress=false;const editor={value:'draft'};function getActiveTab(){return tab}function workspaceNotice(s){notices.push(s)}function webSaveTargetAvailable(){return true}function finishDocumentSave(){throw Error('must not save')}"+code+";return saveFile;")(tab,handle,notices,Blob);
+  assert.equal(await save(),false);assert.equal(aborts,1);assert.equal(closes,0);assert.equal(tab.dirty,true);assert.match(notices[0],/changed during saving/);
+});
+
+test('malformed workspace cannot partially restore or discard another document', () => {
+  const code=between('function restoreWorkspace(', 'function availableWorkspaceRecoveries()');
+  const current={id:1,name:'live.md',content:'live unsaved',dirty:true};
+  const source={tabs:[{id:2,name:'valid.md',content:'valid'},{id:2,name:'other.md',content:'other unique body'}]};
+  const api=new Function('current','source',"let tabs=[current],activeTabId=1;const WORKSPACE_KEY='primary',localStorage={getItem:()=>JSON.stringify(source)};function resetDocumentSplitWorkspace(){throw Error('must not reset')}"+code+";return {restoreWorkspace,state:()=>tabs};")(current,source);
+  assert.equal(api.restoreWorkspace(),false);assert.equal(api.state()[0],current);
+});
+test('web save readback mismatch does not mark the document saved or allow closing', async () => {
+  const code=between('async function saveFile()', '// When opening a file');
+  const tab={id:1,content:'draft',dirty:true,webDiskBytes:new Uint8Array([65]),savedText:'A'};
+  let reads=0,finished=0,closes=0;const notices=[];
+  const handle={getFile:async()=>({arrayBuffer:async()=>new Uint8Array([++reads<=2?65:66]).buffer}),createWritable:async()=>({write:async()=>{},abort:async()=>{},close:async()=>{closes++}})};
+  const save=new Function('tab','handle','notices','Blob','complete',"const tabs=[tab],window={navigator:{locks:{request:async(name,options,fn)=>fn({})}}},document={getElementById:()=>({value:'note.md'})};let activeTabId=1,fileHandle=handle,webSaveInProgress=false,webOpenInProgress=false;const editor={value:'draft'};function getActiveTab(){return tab}function workspaceNotice(s){notices.push(s)}function webSaveTargetAvailable(){return true}function finishDocumentSave(){complete()}"+code+";return saveFile;")(tab,handle,notices,Blob,()=>finished++);
+  assert.equal(await save(),false);assert.equal(closes,1);assert.equal(finished,0);assert.equal(tab.dirty,true);assert.match(notices[0],/changed after saving/);
+});
+
+test('browser windows share the same exclusive write lock and reject a competing save before touching disk', async () => {
+  const code=between('async function saveFile()', '// When opening a file');
+  let held=false,writes=0,releaseWrite;const notices=[];
+  const manager={request:async(name,opts,fn)=>{
+    assert.equal(name,'leaf-document-write-v1');assert.equal(opts.mode,'exclusive');assert.equal(opts.ifAvailable,true);
+    if(held)return fn(null);
+    held=true;try{return await fn({})}finally{held=false}
+  }};
+  let body=new Uint8Array([65]);const handle={getFile:async()=>({arrayBuffer:async()=>body.buffer}),createWritable:async opts=>{
+    assert.equal(opts.mode,'exclusive');writes++;let pending;
+    return {write:async blob=>{pending=new Uint8Array(await blob.arrayBuffer());await new Promise(resolve=>releaseWrite=resolve)},close:async()=>{body=pending},abort:async()=>{}}
+  }};
+  const make=tab=>new Function('tab','handle','manager','notices','Blob',"const tabs=[tab],window={navigator:{locks:manager}},document={getElementById:()=>({value:'note.md'})};let activeTabId=1,fileHandle=handle,webSaveInProgress=false,webOpenInProgress=false;const editor={value:tab.content};function getActiveTab(){return tab}function workspaceNotice(s){notices.push(s)}function webSaveTargetAvailable(){return true}function finishDocumentSave(){tab.dirty=false}"+code+";return saveFile;")(tab,handle,manager,notices,Blob);
+  const a={id:1,content:'first draft',dirty:true,webDiskBytes:new Uint8Array([65])},b={id:1,content:'second draft',dirty:true,webDiskBytes:new Uint8Array([65])};
+  const saveA=make(a),saveB=make(b),pending=saveA();
+  while(!releaseWrite)await Promise.resolve();
+  assert.equal(await saveB(),false);assert.equal(writes,1);assert.equal(b.dirty,true);assert.match(notices[0],/Another Leaf window/);
+  releaseWrite();assert.equal(await pending,true);assert.equal(a.dirty,false);
+  assert.equal(await saveB(),false);assert.equal(writes,1);assert.equal(b.dirty,true);assert.match(notices[1],/changed/);
+});
+
+test('web save preserves CRLF and legacy CR and refuses incomplete Unicode before writing', async () => {
+  const code=between('async function saveFile()', '// When opening a file');
+  for(const [eol,expected] of [['crlf','a\r\nb'],['cr','a\rb'],['lf','a\nb']]){
+    let body=new Uint8Array([65]),staged,writes=0,finished=0;
+    const tab={id:1,content:'a\nb',dirty:true,webEol:eol,webDiskBytes:body};
+    const handle={getFile:async()=>({arrayBuffer:async()=>body.buffer}),createWritable:async()=>({write:async blob=>{writes++;staged=new Uint8Array(await blob.arrayBuffer())},close:async()=>{body=staged},abort:async()=>{}})};
+    const api=new Function('tab','handle','Blob','complete',"const tabs=[tab],window={navigator:{locks:{request:async(n,o,fn)=>fn({})}}},document={getElementById:()=>({value:'note.md'})};let activeTabId=1,fileHandle=handle,webSaveInProgress=false,webOpenInProgress=false;const editor={value:tab.content};function getActiveTab(){return tab}function workspaceNotice(){}function webSaveTargetAvailable(){return true}function finishDocumentSave(){complete()}"+code+";return {saveFile,text:s=>editor.value=s};")(tab,handle,Blob,()=>finished++);
+    assert.equal(await api.saveFile(),true);assert.equal(Array.from(body).join(','),Array.from(expected,c=>c.charCodeAt(0)).join(','));
+    api.text('bad'+String.fromCharCode(0xd800));assert.equal(await api.saveFile(),false);assert.equal(writes,1);assert.equal(finished,1);
+  }
+});
+
+test('a concurrent primary overwrite cannot erase either browser draft journal', () => {
+  const source=between("const WORKSPACE_KEY = 'leaf-workspace-v1';",'function restoreWorkspace(');
+  const data={};let race=null;
+  const storage={getItem:k=>data[k]??null,setItem(k,v){if(k==='leaf-workspace-v1'&&race){const action=race;race=null;action()}data[k]=v},removeItem:k=>delete data[k]};
+  const make=(id,body)=>new Function('storage','id','body',"const localStorage=storage,crypto={randomUUID:()=>id},document={getElementById:()=>({})},window={addEventListener(){}},clearTimeout=()=>{};let activeTabId=1,tabs=[{id:1,name:id+'.md',content:body,dirty:true}];function saveActiveTabState(){}"+source+";return persistWorkspace;")(storage,id,body);
+  const saveA=make('a','draft A'),saveB=make('b','draft B');
+  race=()=>assert.equal(saveB(),true);assert.equal(saveA(),true);
+  assert.equal(JSON.parse(data['leaf-workspace-conflict-a']).tabs[0].content,'draft A');
+  assert.equal(JSON.parse(data['leaf-workspace-conflict-b']).tabs[0].content,'draft B');
+  assert.equal(JSON.parse(data['leaf-workspace-v1']).tabs[0].content,'draft A');
 });

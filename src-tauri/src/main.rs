@@ -25,6 +25,9 @@ struct DesktopState {
     write_guard: Mutex<()>,
     // A corrupt existing recovery session must never be replaced by a blank one.
     session_restore_failed: AtomicBool,
+    // Held until process exit; another Leaf instance cannot replace our recovery
+    // session or race an in-place document overwrite.
+    session_lock: Mutex<Option<fs::File>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -81,7 +84,7 @@ struct SessionTab {
 struct Session {
     #[serde(default)]
     active_index: usize,
-    #[serde(default)]
+    // Missing tabs is corrupt recovery, not an intentionally empty session.
     tabs: Vec<SessionTab>,
 }
 
@@ -164,6 +167,8 @@ fn read_document(path: &Path) -> Result<Document, String> {
         return Err("Only .md and .txt files are supported.".into());
     }
     let canonical = fs::canonicalize(path).map_err(|_| "File was moved, removed or cannot be accessed.".to_string())?;
+    if !is_text(&canonical) { return Err("The resolved file must be Markdown or text.".into()); }
+    let canonical_path = canonical.to_str().ok_or("File path cannot be represented safely as Unicode.")?.to_owned();
     // Reject oversized files before allocating their complete contents.
     // Recheck after read in case an external process grew the file meanwhile.
     let metadata = fs::metadata(&canonical)
@@ -184,9 +189,23 @@ fn read_document(path: &Path) -> Result<Document, String> {
     let revision = digest(&bytes);
     let content = String::from_utf8(bytes).map_err(|_| "File is not UTF-8 text. Export it as UTF-8 before opening.".to_string())?;
     let name = canonical.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "untitled.md".into());
+    let without_pairs = content.replace("\r\n", "");
     let line_ending = (if content.contains("\r\n")
-        && !content.replace("\r\n", "").contains('\n') { "crlf" } else { "lf" }).to_string();
-    Ok(Document { path: canonical.to_string_lossy().to_string(), name, content, revision, line_ending })
+        && !without_pairs.contains('\n') && !without_pairs.contains('\r') { "crlf" }
+        else if content.contains('\r') && !content.contains('\n') { "cr" }
+        else { "lf" }).to_string();
+    Ok(Document { path: canonical_path, name, content, revision, line_ending })
+}
+
+// Session paths were stored as canonical paths when the user opened or saved
+// the document. Never grant a recovered draft write access to another file
+// merely because a symlink/junction now resolves to it (even identical bytes).
+fn read_session_document(saved_path: &str) -> Result<Document, String> {
+    let doc = read_document(Path::new(saved_path))?;
+    if doc.path != saved_path {
+        return Err("The original recovery file path now resolves elsewhere. Recover the draft with Save As.".into());
+    }
+    Ok(doc)
 }
 
 fn remember(state: &DesktopState, doc: &Document) -> Result<(), String> {
@@ -218,12 +237,42 @@ fn validate_session_shape(session: Session) -> Result<Session, String> {
     if session.tabs.len() > 60 {
         return Err("Recovery session contains more than 60 tabs. Original drafts were not changed; use Save As to recover manually.".into());
     }
+    // A dirty tab or an unbound document requires a body, including a
+    // deliberately empty draft. Treat missing bodies as corrupt recovery
+    // rather than silently loading the disk version and discarding evidence.
+    if session.tabs.iter().any(|tab| (tab.dirty || tab.path.is_none()) && tab.draft.is_none()) {
+        return Err("Recovery session is missing a document body. The original session is preserved.".into());
+    }
     if session.tabs.iter().any(|tab|
         tab.draft.as_ref().is_some_and(|draft| draft.len() > MAX_DOCUMENT_BYTES)
     ) {
         return Err("Recovery session contains an oversized draft. Original drafts were not changed; use Save As to recover manually.".into());
     }
     Ok(session)
+}
+
+fn acquire_session_lock(lock_path: &Path) -> Result<fs::File, String> {
+    // Keep the sidecar inode stable. Never remove the lock file: on Unix that
+    // would let another process lock a different inode under the same name.
+    let lock = fs::OpenOptions::new().read(true).write(true).create(true)
+        .open(lock_path).map_err(|_| "Cannot open the recovery session lock.".to_string())?;
+    fs2::FileExt::try_lock_exclusive(&lock)
+        .map_err(|_| "Another Leaf instance owns recovery storage, or locking is unavailable. Save new drafts to a new file and close the other instance first.".to_string())?;
+    Ok(lock)
+}
+
+fn hold_session_lock(app: &tauri::AppHandle, state: &DesktopState) -> Result<(), String> {
+    let mut slot = state.session_lock.lock().map_err(|_| "Recovery lock is unavailable.".to_string())?;
+    if slot.is_none() {
+        let path = session_file(app)?.with_file_name("session-v1.lock");
+        *slot = Some(acquire_session_lock(&path)?);
+    }
+    Ok(())
+}
+
+fn owns_session_lock(state: &DesktopState) -> Result<bool, String> {
+    state.session_lock.lock().map(|slot| slot.is_some())
+        .map_err(|_| "Recovery lock is unavailable.".to_string())
 }
 
 fn read_session(app: &tauri::AppHandle) -> Result<Session, String> {
@@ -253,6 +302,13 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 fn atomic_write_with_revision_guard(
     path: &Path, bytes: &[u8], expected_revision: Option<&str>,
 ) -> Result<(), String> {
+    atomic_write_guarded(path, bytes, expected_revision, false)
+}
+
+// A newly selected destination must not replace a file created after selection.
+fn atomic_write_guarded(
+    path: &Path, bytes: &[u8], expected_revision: Option<&str>, create_only: bool,
+) -> Result<(), String> {
     let parent = path.parent().ok_or("Invalid file location.")?;
     let mut temp = tempfile::NamedTempFile::new_in(parent)
         .map_err(|_| "Cannot create a temporary file beside the document.".to_string())?;
@@ -268,17 +324,58 @@ fn atomic_write_with_revision_guard(
             return Err("File changed during saving. Your draft is intact; use Save As.".into());
         }
     }
-    temp.persist(path).map_err(|_| "Cannot replace the file. Check permissions, locks and available disk space.".to_string())?;
+    if create_only {
+        temp.persist_noclobber(path).map_err(|_| "Destination appeared or cannot be created. Your draft is intact; choose another path.".to_string())?;
+    } else {
+        temp.persist(path).map_err(|_| "Cannot replace the file. Check permissions, locks and available disk space.".to_string())?;
+    }
     Ok(())
 }
 
 // Textarea editing normalizes newlines. Preserve existing Windows CRLF files.
+fn normalized_editor_text(source: &str) -> String {
+    source.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 fn apply_line_ending(source: &str, line_ending: &str) -> Result<String, String> {
+    let normalized = normalized_editor_text(source);
     match line_ending {
-        "lf" => Ok(source.replace("\r\n", "\n")),
-        "crlf" => Ok(source.replace("\r\n", "\n").replace('\n', "\r\n")),
+        "lf" => Ok(normalized),
+        "crlf" => Ok(normalized.replace('\n', "\r\n")),
+        "cr" => Ok(normalized.replace('\n', "\r")),
         _ => Err("Invalid line-ending format.".into()),
     }
+}
+
+// Resolve the same path that will actually be written, without following a
+// final symlink or allowing lossy path conversion at the IPC boundary.
+fn canonical_save_destination(path: &Path) -> Result<PathBuf, String> {
+    if !is_text(path) { return Err("Choose a .md or .txt filename.".into()); }
+    let resolved = match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_file() => fs::canonicalize(path)
+            .map_err(|_| "Cannot resolve the selected document.".to_string())?,
+        Ok(_) => return Err("Save destination is not a regular file. Choose another location.".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let parent = path.parent().ok_or("Invalid save location.")?;
+            let parent = fs::canonicalize(parent).map_err(|_| "Cannot resolve the selected folder.".to_string())?;
+            parent.join(path.file_name().ok_or("Invalid filename.")?)
+        }
+        Err(_) => return Err("Cannot verify the selected destination.".into()),
+    };
+    if !is_text(&resolved) || resolved.to_str().is_none() {
+        return Err("Destination path cannot be represented safely as a Markdown/text file.".into());
+    }
+    Ok(resolved)
+}
+
+fn reject_protected_destination(destination: &Path, protected_paths: &[String]) -> Result<(), String> {
+    for protected in protected_paths {
+        let path = Path::new(protected);
+        if path == destination || fs::canonicalize(path).ok().as_deref() == Some(destination) {
+            return Err("This file is open in another Leaf document. Choose a different Save As destination.".into());
+        }
+    }
+    Ok(())
 }
 
 // Testable, disk-level write boundary shared by Save and Save As.
@@ -302,9 +399,34 @@ fn write_checked(
         if disk.revision != expected {
             return Err("The file changed outside Leaf. Your edits are intact. Use Save As.".into());
         }
+        // A no-op Save must preserve the exact original bytes, including
+        // mixed line endings. Only an actual text edit may re-encode them.
+        if normalized_editor_text(&disk.content) == normalized_editor_text(contents) {
+            return Ok(disk);
+        }
     }
-    atomic_write_with_revision_guard(destination, contents.as_bytes(), revisions.map(|(expected, _)| expected))?;
-    read_document(destination)
+    let selected_revision;
+    let (guard, create_only) = match revisions {
+        Some((expected, _)) => (Some(expected), false),
+        None => match fs::symlink_metadata(destination) {
+            Ok(_) => {
+                selected_revision = read_revision_bounded(destination)?;
+                (Some(selected_revision.as_str()), false)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (None, true),
+            Err(_) => return Err("Cannot verify the selected destination.".into()),
+        },
+    };
+    atomic_write_guarded(destination, contents.as_bytes(), guard, create_only)?;
+    verify_saved_document(destination, contents)
+}
+
+fn verify_saved_document(destination: &Path, contents: &str) -> Result<Document, String> {
+    let saved = read_document(destination)?;
+    if saved.revision != digest(contents.as_bytes()) {
+        return Err("The file changed again after writing. Your draft remains open; verify the destination.".into());
+    }
+    Ok(saved)
 }
 
 
@@ -348,6 +470,7 @@ async fn desktop_save(
     suggested_name: String,
     save_as: bool,
     line_ending: String,
+    protected_paths: Vec<String>,
 ) -> Result<Option<SaveReceipt>, String> {
     if content.len() > 32 * 1024 * 1024 { return Err("Document exceeds the 32 MB safety limit.".into()); }
     let destination = if save_as || path.is_none() {
@@ -372,11 +495,19 @@ async fn desktop_save(
         PathBuf::from(selected)
     };
 
-    let revisions = if !save_as && path.is_some() {
-        let expected = expected_revision.ok_or("Document revision is missing. Use Save As.".to_string())?;
+    let destination = canonical_save_destination(&destination)?;
+    reject_protected_destination(&destination, &protected_paths)?;
+    let same_source = path.as_deref().is_some_and(|source| Path::new(source) == destination.as_path());
+    if !save_as && path.is_some() && !same_source {
+        return Err("The original file path changed. Your draft is intact; use Save As.".into());
+    }
+    // Selecting the original path through Save As must not bypass the normal
+    // external revision guard. A different destination is an explicit choice.
+    let revisions = if same_source {
+        let expected = expected_revision.ok_or("Document revision is missing. Choose another Save As destination.".to_string())?;
         let approved_revision = state.authorized.lock()
             .map_err(|_| "File registry unavailable.".to_string())?
-            .get(&path.clone().unwrap_or_default()).cloned()
+            .get(path.as_deref().ok_or("Missing file path.")?).cloned()
             .ok_or("File is no longer authorized for saving.")?;
         Some((expected, approved_revision))
     } else {
@@ -384,7 +515,22 @@ async fn desktop_save(
     };
     let checked = revisions.as_ref().map(|(expected, approved)| (expected.as_str(), approved.as_str()));
     let encoded = apply_line_ending(&content, &line_ending)?;
-    let saved = write_serialized(&state, &destination, &encoded, checked)?;
+    let saved = if owns_session_lock(&state)? {
+        write_serialized(&state, &destination, &encoded, checked)?
+    } else {
+        // A second instance may still export its drafts to a NEW document,
+        // but must not overwrite an existing file while another instance owns
+        // recovery storage. No-clobber handles creation races at commit time.
+        if checked.is_some() {
+            return Err("Another Leaf instance may be editing this file. Use Save As with a new filename.".into());
+        }
+        if encoded.len() > MAX_DOCUMENT_BYTES {
+            return Err("Document exceeds the 32 MB safety limit.".into());
+        }
+        let _guard = state.write_guard.lock().map_err(|_| "Native save queue unavailable.".to_string())?;
+        atomic_write_guarded(&destination, encoded.as_bytes(), None, true)?;
+        verify_saved_document(&destination, &encoded)?
+    };
     remember(&state, &saved)?;
     Ok(Some(saved.into()))
 }
@@ -475,12 +621,12 @@ async fn desktop_export_zip(app: tauri::AppHandle, bytes: Vec<u8>) -> Result<boo
 
 #[tauri::command]
 fn desktop_restore(app: tauri::AppHandle, state: State<'_, DesktopState>) -> Result<Restored, String> {
-    let session = protect_failed_restore(&state, read_session(&app))?;
+    let session = protect_failed_restore(&state, hold_session_lock(&app, &state).and_then(|_| read_session(&app)))?;
     let mut tabs = Vec::new();
     // The complete session was validated before returning; never truncate it.
     for saved in session.tabs.into_iter() {
         if let Some(ref path) = saved.path {
-            match read_document(Path::new(path)) {
+            match read_session_document(path) {
                 Ok(doc) => {
                     remember(&state, &doc)?;
                     tabs.push(RestoredTab { saved, disk: Some(doc), error: None });
@@ -509,20 +655,17 @@ fn desktop_save_session(
     state: State<'_, DesktopState>,
     session: Session,
 ) -> Result<(), String> {
-    if state.session_restore_failed.load(Ordering::SeqCst) {
+    if state.session_restore_failed.load(Ordering::SeqCst) || !owns_session_lock(&state)? {
         return Err("Original recovery session must be preserved. Save drafts with Save As; repair the session separately.".into());
     }
-    if session.tabs.len() > 60 { return Err("Too many open tabs for session recovery.".into()); }
+    let session = validate_session_shape(session)?;
     {
         let allowed = state.authorized.lock().map_err(|_| "File registry unavailable.".to_string())?;
         for tab in &session.tabs {
             if let Some(path) = &tab.path {
                 if !allowed.contains_key(path) { return Err("Cannot persist an unauthorized file location.".into()); }
             }
-            if tab.draft.as_ref().is_some_and(|s| s.len() > 32 * 1024 * 1024) {
-                return Err("Recovery draft exceeds the 32 MB safety limit.".into());
-            }
-        }
+         }
     }
     let path = session_file(&app)?;
     let bytes = serde_json::to_vec(&session).map_err(|_| "Could not serialize session.".to_string())?;
@@ -689,6 +832,8 @@ mod tests {
         assert_eq!(saved.tabs[0].draft.as_deref(), Some("safe text"));
         assert_eq!(saved.tabs[0].browser_title, "Recovered draft");
         assert!(read_session_bounded(std::io::Cursor::new(b"{invalid".as_slice())).is_none());
+        assert!(read_session_bounded(br#"{"activeIndex":0,"drafts":[{"body":"preserve me"}]}"#.as_slice()).is_none());
+        assert!(read_session_bounded(br#"{"tabs":[]}"#.as_slice()).is_some());
     }
 
     #[test]
@@ -794,6 +939,21 @@ mod tests {
     }
 
     #[test]
+    fn recovery_rejects_missing_bodies_but_accepts_deliberately_empty_drafts() {
+        let create = |path: Option<String>, dirty, draft: Option<String>| Session {
+            active_index: 0,
+            tabs: vec![SessionTab {
+                path, name: "draft.md".into(), label: String::new(),
+                browser_title: String::new(), dirty, draft, revision: None,
+            }],
+        };
+        assert!(validate_session_shape(create(Some("disk.md".into()), true, None)).is_err());
+        assert!(validate_session_shape(create(None, false, None)).is_err());
+        assert!(validate_session_shape(create(None, true, Some(String::new()))).is_ok());
+        assert!(validate_session_shape(create(Some("disk.md".into()), false, None)).is_ok());
+    }
+
+    #[test]
     fn recovery_rejects_surplus_tabs_instead_of_dropping_unsaved_drafts() {
         let tabs = (0..61).map(|i| SessionTab {
             path: None, name: format!("draft-{i}.md"), label: String::new(),
@@ -862,6 +1022,100 @@ mod tests {
         write_checked(&destination, "new copy", None).unwrap();
         assert_eq!(fs::read_to_string(&original).unwrap(), "original");
         assert_eq!(fs::read_to_string(&destination).unwrap(), "new copy");
+    }
+
+    #[test]
+    fn save_as_rejects_other_open_paths_and_aliases_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("other.md");
+        fs::write(&other, b"other document").unwrap();
+        let canonical = canonical_save_destination(&other).unwrap();
+        let protected = vec![canonical.to_str().unwrap().to_owned()];
+        let alias = dir.path().join(".").join("other.md");
+        assert!(reject_protected_destination(&canonical_save_destination(&alias).unwrap(), &protected).is_err());
+        let copy = canonical_save_destination(&dir.path().join("copy.md")).unwrap();
+        assert!(reject_protected_destination(&copy, &protected).is_ok());
+        assert_eq!(fs::read(&other).unwrap(), b"other document");
+    }
+
+    #[test]
+    fn new_save_destination_never_clobbers_a_concurrently_created_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("new.md");
+        fs::write(&target, b"external writer").unwrap();
+        assert!(atomic_write_guarded(&target, b"my draft", None, true).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"external writer");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_destination_rejects_final_symlink_and_non_unicode_paths() {
+        use std::{ffi::OsString, os::unix::{ffi::OsStringExt, fs::symlink}};
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.md");
+        fs::write(&target, b"original").unwrap();
+        let link = dir.path().join("alias.md");
+        symlink(&target, &link).unwrap();
+        assert!(canonical_save_destination(&link).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"original");
+        let invalid = dir.path().join(OsString::from_vec(b"invalid-\xff.md".to_vec()));
+        fs::write(&invalid, b"original").unwrap();
+        assert!(read_document(&invalid).is_err());
+        assert!(canonical_save_destination(&invalid).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recovery_does_not_authorize_a_redirected_path_even_with_identical_bytes() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original.md");
+        let other = dir.path().join("other.md");
+        fs::write(&original, b"identical baseline").unwrap();
+        fs::write(&other, b"identical baseline").unwrap();
+        let saved = read_document(&original).unwrap();
+        assert!(read_session_document(&saved.path).is_ok());
+        fs::remove_file(&original).unwrap();
+        symlink(&other, &original).unwrap();
+        assert_eq!(read_document(&original).unwrap().revision, saved.revision);
+        assert!(read_session_document(&saved.path).is_err());
+        assert_eq!(fs::read(&other).unwrap(), b"identical baseline");
+    }
+
+    #[test]
+    fn recovery_lock_is_exclusive_and_released_when_owner_drops() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join("session-v1.lock");
+        let first = acquire_session_lock(&lock_path).unwrap();
+        assert!(acquire_session_lock(&lock_path).is_err());
+        drop(first);
+        let second = acquire_session_lock(&lock_path).unwrap();
+        assert!(lock_path.is_file());
+        drop(second);
+    }
+
+    #[test]
+    fn no_op_save_preserves_original_mixed_line_endings_and_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mixed.md");
+        let bytes = b"one\r\ntwo\nthree\rfour";
+        fs::write(&path, bytes).unwrap();
+        let opened = read_document(&path).unwrap();
+        let saved = write_checked(&path, "one\ntwo\nthree\nfour", Some((&opened.revision, &opened.revision))).unwrap();
+        assert_eq!(saved.revision, opened.revision);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn legacy_cr_line_endings_are_preserved_when_editing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.txt");
+        fs::write(&path, b"one\rtwo\r").unwrap();
+        let opened = read_document(&path).unwrap();
+        assert_eq!(opened.line_ending, "cr");
+        let encoded = apply_line_ending("one\nchanged\n", &opened.line_ending).unwrap();
+        write_checked(&path, &encoded, Some((&opened.revision, &opened.revision))).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"one\rchanged\r");
     }
 
     #[test]

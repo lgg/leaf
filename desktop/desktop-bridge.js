@@ -5,10 +5,12 @@
   if (!tauri || !tauri.core || typeof tauri.core.invoke !== 'function') return;
   const invoke = tauri.core.invoke;
   let restoring = true;
+  let startupRestore = null;
   let sessionTimer = null;
   let sessionFirstEditAt = 0;
   let pendingSession = Promise.resolve();
   let saveQueue = Promise.resolve();
+  let nativeOpenPending=false;
   let closing = false;
   let updateApproved = false;
   let sessionRecoveryBlocked = false;
@@ -94,7 +96,7 @@
       // Without a valid original recovery session, desktop_save_session must
       // never create a replacement. Only permit exit after drafts are saved.
       if (tabs.some(tab => !tab.readonly &&
-          (tab.dirty || (!tab.nativePath && tab.content.trim())))) {
+          (tab.dirty || (!tab.nativePath && tab.content!=='')))) {
         throw new Error('Recovery storage is blocked. Use Save As for every unsaved draft before closing.');
       }
       return;
@@ -125,8 +127,8 @@
   // A second OS Open must refresh a clean tab after an external disk edit.
   // Dirty documents always win: never clobber the user's unsaved changes.
   function refreshCleanTabFromDisk(tab, doc) {
-    if (tab.dirty || tab.nativeRev === doc.revision) return false;
-    tab.content = doc.content;
+    if (tab.dirty || tab.nativeSavePending || tab.nativeRev === doc.revision) return false;
+    tab.content = doc.content.replace(/\r\n?/g,'\n');
     tab.name = doc.name;
     tab.nativeRev = doc.revision;
     tab.nativeEol = doc.lineEnding || 'lf';
@@ -135,70 +137,88 @@
 
   function showDocument(doc) {
     if (!doc || !doc.path) return;
+    if(tabs.some(tab=>tab.nativeWriteInProgress)){
+      workspaceNotice('A file is being saved. Reopen this file after saving finishes.');
+      return;
+    }
+    if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
     saveActiveTabState();
     const existing = tabs.find(tab => tab.nativePath === doc.path);
     if (existing) {
       // Switch FIRST: switchTab snapshots the previously active editor.
       // Refreshing before switching would overwrite the freshly read content.
       switchTab(existing.id);
+      rememberDocumentSplitPosition();
+      const position=documentSplitPositions.get(existing.id);
       if (refreshCleanTabFromDisk(existing, doc)) {
         documentScrollRevision++;
-        const position=captureDocumentSplitPosition(editor);
         editor.value = existing.content;
-        restoreDocumentSplitPosition(editor,position);
+        resetDocumentEditHistory(existing);
+        rememberSavedDocumentText(existing,editor.value);
         document.getElementById('filename-input').value = existing.name;
         isDirty = false;
         lastSavedContent = existing.content;
         updateStats();
         if (currentMode !== 'write') renderPreview();
         renderTabs();
+        restoreActiveDocumentPosition(position);
+        updateCursor();updateSelection();
         scheduleSession();
         workspaceNotice('Updated this clean tab from the current file on disk.');
+      } else if(existing.nativeSavePending && existing.nativeRev!==doc.revision){
+        workspaceNotice('A save is in progress. Reopen this file after saving finishes to refresh from disk.');
       } else if (existing.dirty && existing.nativeRev !== doc.revision) {
         workspaceNotice('File changed outside Leaf. Unsaved edits remain intact; use Save As to preserve them.');
       }
       return;
     }
     let tab = current();
-    if (!tab || tab.readonly || tab.nativePath || tab.dirty || tab.content !== '' || tab.name !== 'untitled.txt') {
+    if (!tab || tab.readonly || tab.nativeSavePending || tab.nativePath || tab.dirty || tab.content !== '' || tab.name !== 'untitled.txt') {
       newTab();
       tab = current();
     }
     tab.name = doc.name;
-    tab.content = doc.content;
+    tab.content = doc.content.replace(/\r\n?/g,'\n');
     tab.nativePath = doc.path;
     tab.nativeRev = doc.revision;
     tab.nativeEol = doc.lineEnding || 'lf';
     tab.dirty = false;
     tab.handle = null;
     if(typeof documentScrollRevision!=='undefined')documentScrollRevision++;
-    editor.value = doc.content;
+    editor.value = tab.content;
+    if(typeof resetDocumentEditHistory==='function')resetDocumentEditHistory(tab);
+    if(typeof rememberSavedDocumentText==='function')rememberSavedDocumentText(tab,editor.value);
     documentSplitPositions.delete(tab.id);
-    restoreDocumentSplitPosition(editor,null);
-    documentSplitScroll.scrollTop=0;
     document.getElementById('filename-input').value = doc.name;
     fileHandle = null;
     isDirty = false;
-    lastSavedContent = doc.content;
+    lastSavedContent = tab.content;
     editor.readOnly = false;
-    seedMilestones(doc.content.trim() ? doc.content.trim().split(/\s+/).length : 0);
+    seedMilestones(tab.content.trim() ? tab.content.trim().split(/\s+/).length : 0);
     updateStats();
     if (currentMode !== 'write') renderPreview();
     renderTabs();
     scheduleWorkspaceSave();
     if(currentMode!=='preview')editor.focus();
+    restoreActiveDocumentPosition(null);
     updateCursor();updateSelection();
   }
 
   async function open() {
+    if(closing||restoring)return false;
+    if(nativeOpenPending||tabs.some(tab=>tab.nativeSavePending||tab.nativeWriteInProgress)){
+      workspaceNotice('A file operation is in progress. Retry opening after it finishes.');
+      return false;
+    }
+    nativeOpenPending=true;
     try {
       const doc = await invoke('desktop_open_dialog');
-      if (doc) showDocument(doc);
-      return !!doc;
+      if (doc&&!closing) showDocument(doc);
+      return !!doc&&!closing;
     } catch (error) {
       alert('Could not open file: ' + safeError(error));
       return false;
-    }
+    }finally{nativeOpenPending=false;}
   }
 
   async function exportZip() {
@@ -215,12 +235,36 @@
     }
   }
 
+  // Save As can select a path already represented by another split pane.
+  // Keep that pane's exact text, but detach its obsolete disk authorization.
+  function detachNativePathConflicts(owner,documents){
+    if(!owner.nativePath)return [];
+    const detached=[];
+    for(const tab of documents){
+      if(tab===owner||tab.nativePath!==owner.nativePath)continue;
+      tab.nativePath=null;tab.nativeRev=null;tab.dirty=true;
+      delete tab.savedText;
+      detached.push(tab);
+    }
+    return detached;
+  }
+  function deduplicateNativePaths(documents,preferred){
+    const ordered=preferred?[preferred,...documents.filter(tab=>tab!==preferred)]:documents;
+    let count=0;
+    for(const tab of ordered)if(tab.nativePath)count+=detachNativePathConflicts(tab,documents).length;
+    return count;
+  }
+
   async function save(saveAs, tab) {
     if (!tab || tab.readonly || !tabs.includes(tab)) return false;
-    if (tab === current()) saveActiveTabState();
+    if (tab === current()) {
+      if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+      saveActiveTabState();
+    }
     const tabId = tab.id;
     const contents = tab.content;
     const suggestedName = tab.name || 'untitled.md';
+    tab.nativeWriteInProgress=true;
     try {
       const doc = await invoke('desktop_save', {
         path: tab.nativePath || null,
@@ -228,12 +272,19 @@
         content: contents,
         suggestedName: suggestedName,
         saveAs: !!saveAs,
-        lineEnding: tab.nativeEol || 'lf'
+        lineEnding: tab.nativeEol || 'lf',
+        protectedPaths: tabs.filter(other=>other!==tab&&other.nativePath).map(other=>other.nativePath)
       });
       if (!doc) return false; // cancelled OS dialog
       const updatedTab = tabs.find(item => item.id === tabId);
       if (updatedTab !== tab) return false;
+      // The active pane may be another document edited while the picker was open.
+      // Capture it before detaching its old path and marking it unsaved.
+      if(tabs.some(other=>other!==updatedTab&&other.nativePath===doc.path))saveActiveTabState();
       updatedTab.nativePath = doc.path;
+      const detached=detachNativePathConflicts(updatedTab,tabs);
+      if(detached.includes(current())){isDirty=true;lastSavedContent='';}
+      if(detached.length)workspaceNotice('Another open document used this file path. Its text was retained as an unsaved draft; use Save As.');
       updatedTab.nativeRev = doc.revision;
       updatedTab.nativeEol = doc.lineEnding || 'lf';
       finishDocumentSave(tabId, contents, null, doc.name, tab);
@@ -249,6 +300,8 @@
       alert('File was not saved: ' + safeError(error) +
         '\n\nYour draft is retained in Leaf. You can also use Save As.');
       return false;
+    }finally{
+      tab.nativeWriteInProgress=false;
     }
   }
 
@@ -257,8 +310,18 @@
   // Bind each queued operation to the originating document; use its latest revision
   // when the write starts, never the document that happens to be focused then.
   function queuedSave(saveAs) {
+    if(closing||restoring)return Promise.resolve(false);
+    if(nativeOpenPending){
+      workspaceNotice('A file is being opened. Retry saving after it finishes.');
+      return Promise.resolve(false);
+    }
     const tab = current();
-    const operation = saveQueue.catch(() => {}).then(() => save(saveAs, tab));
+    if(!tab||tab.readonly)return Promise.resolve(false);
+    // Reserve identity at enqueue time, including while another tab is saving.
+    tab.nativeSavePending=(tab.nativeSavePending||0)+1;
+    const operation = saveQueue.catch(() => {}).then(() => save(saveAs, tab)).finally(()=>{
+      tab.nativeSavePending--;
+    });
     saveQueue = operation.catch(() => {});
     return operation;
   }
@@ -266,12 +329,17 @@
   function restoredTab(item, id, recoveryCopies) {
     const saved = item.saved;
     const disk = item.disk;
-    let content = disk ? disk.content : (saved.draft || '');
-    let dirty = !disk && !!content;
+    // Textarea values always use LF. Compare and restore normalized text,
+    // keeping the exact on-disk revision and nativeEol separately for saves.
+    const diskText=disk?disk.content.replace(/\r\n?/g,'\n'):null;
+    const draftText=typeof saved.draft==='string'?saved.draft.replace(/\r\n?/g,'\n'):null;
+    let content = disk ? diskText : (draftText || '');
+    let dirty = !disk && (Boolean(saved.dirty)||!!content);
     let nativePath = disk ? disk.path : null;
     let nativeRev = disk ? disk.revision : null;
-    if (disk && saved.dirty && typeof saved.draft === 'string' &&
-        saved.draft !== disk.content) {
+    // Some historical sessions may have inconsistent dirty flags. A
+    // distinct persisted draft is evidence of user text regardless of flag.
+    if (disk && draftText!==null && draftText!==diskText) {
       // A missing saved revision is also unsafe: never silently bind such
       // a draft to the latest disk contents as though the user approved them.
       const externalChanged = !saved.revision || saved.revision !== disk.revision;
@@ -283,7 +351,7 @@
         '\nCancel: load the current file from disk (draft retained separately).'
       );
       if (answer) {
-        content = saved.draft;
+        content = draftText;
         dirty = true;
         if (externalChanged) {
           // Recovery drafts must NOT gain authorization for an externally
@@ -300,7 +368,7 @@
           name: disk.name.replace(/\.(md|txt)$/i, '') + ' (recovery).md',
           label: (saved.label || disk.name) + ' · recovery',
           browserTitle: '',
-          content: saved.draft,
+          content: draftText,
           handle: null,
           dirty: true,
           readonly: false,
@@ -327,11 +395,15 @@
       readonly: false,
       nativePath,
       nativeRev,
-      nativeEol: disk ? (disk.lineEnding || 'lf') : 'lf'
+      nativeEol: disk ? (disk.lineEnding || 'lf') : 'lf',
+      ...(disk&&nativePath?{savedText:diskText}:{})
     };
   }
 
   async function restore() {
+    const body=document.body;
+    body.inert=true;
+    body.setAttribute('aria-busy','true');
     try {
       const data = await invoke('desktop_restore');
       if (!(data.tabs && data.tabs.length) && !(data.launchFiles || []).length &&
@@ -386,7 +458,8 @@
         }
         resetDocumentSplitWorkspace();
         tabs = restored;
-        const selected = Math.min(data.activeIndex || 0, data.tabs.length - 1);
+        const selected = Number.isSafeInteger(data.activeIndex)?Math.max(0,Math.min(data.activeIndex,data.tabs.length-1)):0;
+        const duplicates=deduplicateNativePaths(restored,restored[selected]);
         activeTabId = restored[selected].id;
         nextTabId = restored.length + 1;
         const tab = current();
@@ -400,11 +473,14 @@
         updateStats();
         if (currentMode !== 'write') renderPreview();
         renderTabs();
+        restoreActiveDocumentPosition(null);
+        updateCursor();updateSelection();
         const notices = [];
         if (missing.length) notices.push(missing.length +
           ' previously open file(s) are unavailable. Recovery drafts remain available.');
         if (recoveryCopies.length) notices.push(recoveryCopies.length +
           ' unsaved draft(s) were preserved as separate recovery tabs.');
+        if(duplicates)notices.push(duplicates+' duplicate file binding(s) were detached without discarding text.');
         if (notices.length) workspaceNotice(notices.join(' ') + ' Use Save As to choose new paths.');
       }
       for (const doc of data.launchFiles || []) showDocument(doc);
@@ -413,6 +489,7 @@
       workspaceNotice('Native recovery cannot be read. The original recovery file has not been overwritten. Save As any new drafts before closing. ' + safeError(error));
     } finally {
       restoring = false;
+      body.inert=false;body.removeAttribute('aria-busy');
       if (!sessionRecoveryBlocked) scheduleSession();
     }
   }
@@ -428,6 +505,7 @@
     if (key === 'o' || (key === 's' && event.shiftKey)) {
       event.preventDefault();
       event.stopImmediatePropagation();
+      if(restoring)return;
       if (key === 'o') open();
       else queuedSave(true);
     }
@@ -572,22 +650,35 @@
     } finally { downloadButton.disabled = false; }
   });
   if (installButton) installButton.addEventListener('click', async () => {
-    if (!downloadedUpdate || closing) return;
+    if (!downloadedUpdate || closing || restoring || nativeOpenPending) return;
     const mode = downloadedUpdate.mode;
     if (!confirm((mode === 'portable'
         ? 'Close Leaf, replace the portable EXE with the verified update and restart it?'
         : 'Close Leaf and launch the verified Setup installer for this user?') +
         '\n\nUnsaved drafts will be saved to recovery storage.')) return;
     installButton.disabled = true;
+    const body=document.body;
+    // Freeze edits and block new saves/opens before the updater takes a
+    // recovery snapshot. Drain already accepted saves before handoff.
+    closing=true;
+    body.inert=true;
     try {
+      await saveQueue;
+      if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+      saveActiveTabState();
       // Protect all documents before launching a helper that must wait for exit.
       await flushSession();
       await invoke('desktop_apply_update', {tag: downloadedUpdate.tag});
       updateApproved = true;
       if (updateStatus) updateStatus.textContent = 'Closing Leaf safely to apply the update…';
       if (!tauri.window || !tauri.window.getCurrentWindow) throw new Error('Window API unavailable.');
+      // Let the guarded close handler acquire closing and flush again.
+      // Keep the editor inert until it has destroyed the window.
+      closing=false;
       await tauri.window.getCurrentWindow().close();
     } catch (_) {
+      closing=false;
+      body.inert=false;
       updateApproved = false;
       if (updateStatus) updateStatus.textContent =
         'Update could not start safely. Your documents are intact; try again.';
@@ -609,17 +700,24 @@
       // while the recovery session is still being written.
       event.preventDefault();
       if (closing) return;
-      saveActiveTabState();
-      if (!updateApproved && tabs.some(tab => tab.dirty) &&
-          !confirm('Unsaved edits exist. Leaf will keep recovery drafts. Exit without saving them to disk?')) {
-        return;
-      }
-      closing = true; // Guard before awaiting the asynchronous session write.
+      closing = true;
+      const body=document.body;
       try {
+        // Finish startup and already accepted disk saves before taking the
+        // final recovery snapshot. No new saves/opens may enter while closing.
+        if(restoring&&startupRestore)await startupRestore;
+        body.inert=true;
+        await saveQueue;
+        if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+        saveActiveTabState();
+        if (!updateApproved && tabs.some(tab => tab.dirty) &&
+            !confirm('Unsaved edits exist. Leaf will keep recovery drafts. Exit without saving them to disk?')) {
+          closing=false;body.inert=false;return;
+        }
         await flushSession();
         await win.destroy();
       } catch (error) {
-        closing = false; // Let the user retry after a failed session write.
+        closing = false;body.inert=false;
         alert('Cannot save the recovery session. Leaf remains open: ' + safeError(error));
       }
     }).catch(() => {});
@@ -629,18 +727,28 @@
   if (tauri.webview && tauri.webview.getCurrentWebview) {
     tauri.webview.getCurrentWebview().onDragDropEvent(async event => {
       if (event.payload.type !== 'drop') return;
-      for (const path of event.payload.paths || []) {
-        if (!/\.(md|txt)$/i.test(path)) continue;
-        try {
-          const doc = await invoke('desktop_open_path', {path});
-          showDocument(doc);
-        } catch (error) {
-          alert('Could not open dropped file: ' + safeError(error));
-        }
+      if(startupRestore)await startupRestore;
+      if(closing)return;
+      if(nativeOpenPending||tabs.some(tab=>tab.nativeSavePending||tab.nativeWriteInProgress)){
+        workspaceNotice('A file operation is in progress. Drop the files again after it finishes.');
+        return;
       }
+      nativeOpenPending=true;
+      try{
+        for (const path of event.payload.paths || []) {
+          if(closing)break;
+          if (!/\.(md|txt)$/i.test(path)) continue;
+          try {
+            const doc = await invoke('desktop_open_path', {path});
+            if(!closing)showDocument(doc);
+          } catch (error) {
+            alert('Could not open dropped file: ' + safeError(error));
+          }
+        }
+      }finally{nativeOpenPending=false;}
     }).catch(() => {});
   }
 
   initializeSystemFonts();
-  restore();
+  startupRestore=restore();
 })();
