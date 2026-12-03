@@ -1,6 +1,6 @@
 # Leaf — fork changelog
 
-## Unreleased — split and native typography audit
+## v1.13.3-lgg.1 — 2026-12-03 (Document and recovery safety)
 
 - Treat an IME composition as a document-owned undo transaction and ignore stale composing input after switching tabs. Cancel resize operations when pane ownership changes.
 - Track the last saved text per document so undo/redo can restore a clean state without erasing recovered unsaved drafts. Wait for in-flight native saves before closing, block new operations during shutdown, and preserve empty dirty recovery drafts.
@@ -9,6 +9,8 @@
 - Isolate bounded undo/redo histories per document, including keyboard shortcuts and platform history events; reset history on explicit disk reload. Prevent stale mirror events from targeting recovered tabs with reused IDs.
 - Preserve an explicitly selected system font when switching to the black theme. Remove delayed README cursor restoration that could affect a subsequent document.
 - Capture inactive view scroll positions before the layout changes; block startup edits until native session recovery settles, and defer OS drop handling until then. Include programmatic Markdown edits and the CRT Easter egg in document history.
+
+- Prevent recovery from binding a draft to a redirected canonical path, even if the redirected file has the same revision. Freeze editing and drain pending saves before native updater handoff; retain drafts when recovery persistence fails.
 
 ## v1.13.2-lgg.1 — 2026-12-03 (View transitions and document safety)
 

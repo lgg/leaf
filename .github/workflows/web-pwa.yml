@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - 'security/**'
+      - 'audit/split-font-hardening'
   workflow_dispatch:
 
 permissions:

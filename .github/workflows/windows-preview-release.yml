@@ -105,7 +105,7 @@ jobs:
 
       - name: Verify Windows portable and installer payload and write SHA256SUMS
         env:
-          EXPECTED_TAG: v1.13.2-lgg.1-windows-rc.1
+          EXPECTED_TAG: v1.13.3-lgg.1-windows-rc.1
         run: |
           $ErrorActionPreference = 'Stop'
           $portable = @(Get-ChildItem 'release-input/portable' -File)
@@ -158,7 +158,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PRODUCER_SHA: ${{ github.event.workflow_run.head_sha }}
-          TAG_NAME: v1.13.2-lgg.1-windows-rc.1
+          TAG_NAME: v1.13.3-lgg.1-windows-rc.1
         run: |
           $ErrorActionPreference = 'Stop'
           $headers = @{Authorization="Bearer $env:GH_TOKEN"; Accept='application/vnd.github+json'; 'X-GitHub-Api-Version'='2022-11-28'}
@@ -204,7 +204,7 @@ jobs:
           - Leaf-Windows-10-11-x64-Setup.exe — user-scoped graphical installer using built-in Windows/.NET, with Start menu shortcut and Apps & features uninstall. No administrator access required.
           - SHA256SUMS.txt — SHA-256 hashes for both assets.
 
-          Changes in this release: native system fonts, audited split views, consistent font weight, isolated browser saves, and cancellation of stale scroll operations across tab and preview transitions.
+          Changes in this release: hardened per-document undo and IME handling, native and browser save isolation, safer session recovery, protected canonical file paths, and recovery-safe updater handoff.
 
           Windows 10/11 require Microsoft Edge WebView2 Runtime. Both builds are unsigned; Microsoft SmartScreen may show a warning. This release is a **prerelease**, not a claim that manual GUI acceptance has passed. Known limitations: installer does not register default .md/.txt file associations; no signed automatic updater. Only open files you trust.
 
