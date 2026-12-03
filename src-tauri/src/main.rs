@@ -197,6 +197,17 @@ fn read_document(path: &Path) -> Result<Document, String> {
     Ok(Document { path: canonical_path, name, content, revision, line_ending })
 }
 
+// Session paths were stored as canonical paths when the user opened or saved
+// the document. Never grant a recovered draft write access to another file
+// merely because a symlink/junction now resolves to it (even identical bytes).
+fn read_session_document(saved_path: &str) -> Result<Document, String> {
+    let doc = read_document(Path::new(saved_path))?;
+    if doc.path != saved_path {
+        return Err("The original recovery file path now resolves elsewhere. Recover the draft with Save As.".into());
+    }
+    Ok(doc)
+}
+
 fn remember(state: &DesktopState, doc: &Document) -> Result<(), String> {
     state.authorized.lock().map_err(|_| "File registry unavailable.".to_string())?
         .insert(doc.path.clone(), doc.revision.clone());
@@ -615,7 +626,7 @@ fn desktop_restore(app: tauri::AppHandle, state: State<'_, DesktopState>) -> Res
     // The complete session was validated before returning; never truncate it.
     for saved in session.tabs.into_iter() {
         if let Some(ref path) = saved.path {
-            match read_document(Path::new(path)) {
+            match read_session_document(path) {
                 Ok(doc) => {
                     remember(&state, &doc)?;
                     tabs.push(RestoredTab { saved, disk: Some(doc), error: None });
@@ -1051,6 +1062,24 @@ mod tests {
         fs::write(&invalid, b"original").unwrap();
         assert!(read_document(&invalid).is_err());
         assert!(canonical_save_destination(&invalid).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recovery_does_not_authorize_a_redirected_path_even_with_identical_bytes() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original.md");
+        let other = dir.path().join("other.md");
+        fs::write(&original, b"identical baseline").unwrap();
+        fs::write(&other, b"identical baseline").unwrap();
+        let saved = read_document(&original).unwrap();
+        assert!(read_session_document(&saved.path).is_ok());
+        fs::remove_file(&original).unwrap();
+        symlink(&other, &original).unwrap();
+        assert_eq!(read_document(&original).unwrap().revision, saved.revision);
+        assert!(read_session_document(&saved.path).is_err());
+        assert_eq!(fs::read(&other).unwrap(), b"identical baseline");
     }
 
     #[test]
