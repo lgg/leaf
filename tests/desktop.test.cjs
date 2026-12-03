@@ -991,3 +991,39 @@ test('native open and save reservations prevent stale file reads from racing a w
   while(!finishSave)await Promise.resolve();finishSave(true);assert.equal(await saving,true);
   assert.equal(tab.nativeSavePending,0);assert.equal(notices.length,3);
 });
+
+test('updater freezes editor and waits for accepted saves before recovery and handoff', async () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf("  if (installButton) installButton.addEventListener('click', async () => {");
+  const end=bridge.indexOf('  // One lightweight check after restoration',start);
+  assert.ok(start>=0&&end>start);
+  for (const failRecovery of [false,true]) {
+    const body={inert:false}, order=[];
+    let install,releaseSave;
+    const queue=new Promise(resolve=>releaseSave=resolve);
+    const button={disabled:false,addEventListener:(_event,handler)=>{install=handler}};
+    const invoke=async(command)=>{order.push(command)};
+    const tauri={window:{getCurrentWindow:()=>({close:async()=>{order.push('close');assert.equal(body.inert,true)}})}};
+    const getState=new Function('installButton','document','confirm','saveQueue','flushSession','invoke','tauri','order',
+      "let downloadedUpdate={mode:'portable',tag:'test'},closing=false,restoring=false,nativeOpenPending=false,updateApproved=false,updateStatus=null;"+
+      "function saveActiveTabState(){order.push('snapshot')}function leaveDocumentComposition(){order.push('composition')}"+
+      bridge.slice(start,end)+";return ()=>({closing,updateApproved});")(
+        button,{body},()=>true,queue,async()=>{order.push('flush');if(failRecovery)throw Error('recovery failed')},invoke,tauri,order);
+    const pending=install();
+    assert.equal(body.inert,true);
+    assert.equal(getState().closing,true);
+    assert.deepEqual(order,[]);
+    releaseSave();
+    await pending;
+    if(failRecovery){
+      assert.deepEqual(order,['composition','snapshot','flush']);
+      assert.equal(body.inert,false);
+      assert.equal(button.disabled,false);
+      assert.equal(getState().updateApproved,false);
+    }else{
+      assert.deepEqual(order,['composition','snapshot','flush','desktop_apply_update','close']);
+      assert.equal(getState().updateApproved,true);
+    }
+    assert.equal(getState().closing,false);
+  }
+});
