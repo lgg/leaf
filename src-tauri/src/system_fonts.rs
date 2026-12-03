@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 fn normalize(names: Vec<String>) -> Vec<String> {
     let mut families = BTreeMap::new();
     for name in names {
+        if name.chars().any(char::is_control) { continue; }
         let name = name.trim();
-        if name.is_empty() || name.encode_utf16().count() > 512 || name.chars().any(char::is_control) {
+        if name.is_empty() || name.encode_utf16().count() > 512 {
             continue;
         }
         families.entry(name.to_lowercase()).or_insert_with(|| name.to_owned());
@@ -16,7 +17,10 @@ fn normalize(names: Vec<String>) -> Vec<String> {
 }
 
 pub fn list() -> Result<Vec<String>, String> {
-    platform::families().map(normalize)
+    let names = normalize(platform::families()?);
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    if names.is_empty() { return Err("The system font catalog contains no usable families.".into()); }
+    Ok(names)
 }
 
 #[cfg(target_os = "windows")]
@@ -225,7 +229,7 @@ mod platform {
             let set = OwnedSet(set);
             let mut names = Vec::new();
             let count = (*set.0).nfont;
-            if count > 0 && (*set.0).fonts.is_null() {
+            if count < 0 || count > (*set.0).sfont || (count > 0 && (*set.0).fonts.is_null()) {
                 return Err("Fontconfig returned an invalid font set.".into());
             }
             for i in 0..count {

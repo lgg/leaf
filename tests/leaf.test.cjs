@@ -1523,3 +1523,28 @@ test('history keyboard and native beforeinput events use the active document onl
   assert.deepEqual(actions,['undo','redo','prepare']);
   assert.equal(prevented,1);assert.equal(stopped,1);
 });
+
+test('saved baseline is independent per document and unknown recovered drafts remain dirty', () => {
+  const source=between('const documentEditHistories=', 'function historySelection(');
+  const api=new Function(source+';return {rememberSavedDocumentText,documentTextIsDirty};')();
+  const a={},b={},recovered={dirty:true};
+  api.rememberSavedDocumentText(a,'alpha');api.rememberSavedDocumentText(b,'beta');
+  assert.equal(api.documentTextIsDirty(a,'alpha'),false);
+  assert.equal(api.documentTextIsDirty(a,'beta'),true);
+  assert.equal(api.documentTextIsDirty(b,'beta'),false);
+  assert.equal(api.documentTextIsDirty(recovered,''),true);
+  api.rememberSavedDocumentText(a,'new');assert.equal(api.documentTextIsDirty(a,'alpha'),true);
+});
+test('native font catalog rejects control characters before trimming', () => {
+  const source=between('function nativeFontValue(', 'function nativeFontFamily(');
+  const value=new Function(source+';return nativeFontValue;')();
+  assert.equal(value('\nArial'),null);assert.equal(value('Arial\t'),null);
+  assert.equal(value('  Arial  '),'"Arial", sans-serif');
+});
+test('history shortcuts work in non-Latin layouts and do not intercept AltGraph', () => {
+  const source=between('function documentHistoryShortcut(', 'function documentHistoryInput(');
+  const shortcut=new Function(source+';return documentHistoryShortcut;')();
+  assert.equal(shortcut({key:'я',code:'KeyZ',ctrlKey:true}),'undo');
+  assert.equal(shortcut({key:'н',code:'KeyY',ctrlKey:true}),'redo');
+  assert.equal(shortcut({key:'z',code:'KeyZ',ctrlKey:true,getModifierState:()=>true}),null);
+});

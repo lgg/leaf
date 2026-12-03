@@ -2363,6 +2363,7 @@ function finishDocumentSave(tabId, savedText, handle, filename, originatingTab =
   const tab = tabs.find(item => item.id === tabId);
   if (!tab || (originatingTab && tab !== originatingTab)) return;
   tab.webOpened = true;
+  if(typeof rememberSavedDocumentText==='function')rememberSavedDocumentText(tab,savedText);
   tab.handle = handle;
   tab.name = filename;
   if (tabId === activeTabId) {
@@ -2883,6 +2884,8 @@ document.getElementById('settings-ui-font-select').addEventListener('change', e 
 // must never replay an edit belonging to a different document.
 const DOCUMENT_HISTORY_LIMIT=128,DOCUMENT_HISTORY_CHARS=1024*1024;
 const documentEditHistories=new WeakMap();
+function rememberSavedDocumentText(tab,text){if(tab)tab.savedText=text;}
+function documentTextIsDirty(tab,text){return typeof tab.savedText!=='string'||tab.savedText!==text;}
 function historySelection(node){
   return {start:node.selectionStart,end:node.selectionEnd,direction:node.selectionDirection||'none',
     scroll:node.scrollTop||0,left:node.scrollLeft||0};
@@ -2942,6 +2945,7 @@ function resetDocumentEditHistory(tab){
 function prepareDocumentEdit(){
   const tab=getActiveTab();if(!tab||editor.readOnly)return null;
   const position=historySelection(editor);
+  if(!tab.dirty&&typeof tab.savedText!=='string')rememberSavedDocumentText(tab,editor.value);
   let history=documentEditHistories.get(tab);
   if(!history||history.text!==editor.value){
     history=makeDocumentEditHistory(editor.value,position);documentEditHistories.set(tab,history);
@@ -2950,6 +2954,7 @@ function prepareDocumentEdit(){
 }
 function recordDocumentEdit(){
   const tab=getActiveTab();if(!tab||editor.readOnly)return;
+  if(!tab.dirty&&typeof tab.savedText!=='string')rememberSavedDocumentText(tab,tab.content);
   let history=documentEditHistories.get(tab);
   if(!history){
     const previous=typeof tab.content==='string'?tab.content:'';
@@ -2982,9 +2987,12 @@ function runDocumentHistory(redo){
 }
 function documentHistoryShortcut(event){
   if(event.isComposing||event.keyCode===229||event.altKey||!(event.ctrlKey||event.metaKey))return null;
+  if(event.getModifierState?.('AltGraph'))return null;
+  // Physical key fallback for Cyrillic and other non-Latin layouts.
   const key=event.key.toLowerCase();
-  if(key==='z')return event.shiftKey?'redo':'undo';
-  if(key==='y'&&!event.shiftKey)return 'redo';
+  const letter=/^[a-z]$/.test(key)?key:(event.code==='KeyZ'?'z':event.code==='KeyY'?'y':key);
+  if(letter==='z')return event.shiftKey?'redo':'undo';
+  if(letter==='y'&&!event.shiftKey)return 'redo';
   return null;
 }
 function documentHistoryInput(event){
@@ -3467,8 +3475,9 @@ function isNativeFontHost() {
 }
 function nativeFontValue(name) {
   if(typeof name!=='string')return null;
+  if(/[\u0000-\u001f\u007f-\u009f]/.test(name))return null;
   name=name.trim();
-  if(!name||name.length>512||/[\u0000-\u001f\u007f-\u009f]/.test(name))return null;
+  if(!name||name.length>512)return null;
   for(const char of name){const cp=char.codePointAt(0);if(cp>=0xd800&&cp<=0xdfff)return null;}
   // A quoted CSS family, never an untrusted CSS declaration or HTML fragment.
   return JSON.stringify(name)+', sans-serif';
@@ -3523,6 +3532,7 @@ function updateSystemFontOptions(families) {
     const key=label.toLowerCase();
     if(!unique.has(key))unique.set(key,{value,label});
   }
+  if(families.length&&!unique.size)throw new Error('Invalid system font catalog');
   const sorted=Array.from(unique.values()).sort((a,b)=>a.label.localeCompare(b.label,undefined,{sensitivity:'base',numeric:true}));
   for(const id of ['settings-font-select','settings-ui-font-select']){
     const select=document.getElementById(id);
@@ -3706,6 +3716,8 @@ let documentScrollRevision=0;
 let documentSplitRenderedVisible=false,documentSplitRenderedActive=null;
 const documentSplitPositions=new Map(),documentSplitMirrors=new Map();
 let documentSplitDividers=[],documentSplitHeader=null,documentSplitMenu=null,documentSplitDrag=null,documentSplitSuppressClick=0;
+let documentSplitResize=null;
+function cancelDocumentSplitResize(){if(documentSplitResize)documentSplitResize();}
 const documentSplitMain=document.getElementById('main'),documentSplitScroll=document.getElementById('editor-scroll');
 function splitLayoutAvailable(){return !isLeafMobile()&&!justWriteActive;}
 function documentSplitsVisible(){return splitLayoutAvailable()&&currentMode==='write'&&documentSplitIds.length>1;}
@@ -3735,6 +3747,7 @@ function rememberDocumentSplitPosition(){
   }
 }
 function resetDocumentSplitWorkspace(){
+  cancelDocumentSplitResize();
   documentScrollRevision++;
   documentSplitRenderedActive=null;documentSplitRenderedVisible=false;
   documentSplitDividers.forEach(d=>d.remove());documentSplitDividers=[];
@@ -3742,7 +3755,7 @@ function resetDocumentSplitWorkspace(){
   documentSplitMirrors.forEach(m=>m.pane.remove());documentSplitMirrors.clear();
   closeDocumentSplitMenu();if(documentSplitDrag)stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);
 }
-function resetDocumentSplitWeights(){documentSplitWeights=documentSplitIds.map(()=>1);}
+function resetDocumentSplitWeights(){cancelDocumentSplitResize();documentSplitWeights=documentSplitIds.map(()=>1);}
 function documentSplitWeightScale(){return documentSplitWeights.reduce((a,b)=>a+b,0)/Math.max(1,documentSplitMain.clientWidth-7*(documentSplitIds.length-1));}
 function reconcileDocumentSplitLayout(){
   const oldLength=documentSplitIds.length;
@@ -3785,24 +3798,33 @@ function makeDocumentSplitDivider(index){
   divider.addEventListener('pointerdown',event=>{
     if(event.button!==0||!event.isPrimary)return;
     event.preventDefault();
-    const id=event.pointerId,initialX=event.clientX,original=documentSplitWeights.slice();
+    cancelDocumentSplitResize();
+    const id=event.pointerId,initialX=event.clientX,original=documentSplitWeights.slice(),owners=documentSplitIds.slice();
     const width=documentSplitMain.clientWidth-7*(documentSplitIds.length-1);
     const scale=original.reduce((a,b)=>a+b,0)/Math.max(1,width);
     try{divider.setPointerCapture(id);}catch(_){return;}
     divider.classList.add('resizing');
     const move=e=>{
       if(e.pointerId!==id)return;
-      if(!divider.isConnected||!documentSplitsVisible()||original.length!==documentSplitIds.length)return;
+      if(!divider.isConnected||!documentSplitsVisible()||owners.some((owner,i)=>owner!==documentSplitIds[i])||original.length!==documentSplitIds.length){cancelDocumentSplitResize();return;}
       documentSplitWeights=resizeDocumentSplitWeights(original,index,(e.clientX-initialX)*scale,100*scale);
       updateDocumentSplitWidths();
     };
-    const stop=e=>{
-      if(e.pointerId!==id)return;
+    const cleanup=()=>{
+      documentSplitResize=null;
       divider.classList.remove('resizing');
-      if(e.type==='pointercancel'&&divider.isConnected&&original.length===documentSplitIds.length){documentSplitWeights=original;updateDocumentSplitWidths();}
       divider.removeEventListener('pointermove',move);
       for(const type of ['pointerup','pointercancel','lostpointercapture'])divider.removeEventListener(type,stop);
+      try{if(divider.hasPointerCapture?.(id))divider.releasePointerCapture(id);}catch(_){}
     };
+    const stop=e=>{
+      if(e.pointerId!==id)return;
+      cleanup();
+      if(e.type==='pointercancel'&&divider.isConnected&&owners.length===documentSplitIds.length&&owners.every((owner,i)=>owner===documentSplitIds[i])){
+        documentSplitWeights=normalizeDocumentSplitWeights(original,documentSplitMain.clientWidth-7*(documentSplitIds.length-1));updateDocumentSplitWidths();
+      }
+    };
+    documentSplitResize=cleanup;
     divider.addEventListener('pointermove',move);
     for(const type of ['pointerup','pointercancel','lostpointercapture'])divider.addEventListener(type,stop);
   });
@@ -3891,11 +3913,13 @@ function renderDocumentSplits(){
     }
   }
   if(!visible){
+    cancelDocumentSplitResize();
     documentSplitScroll.style.order='';documentSplitScroll.style.flexGrow='';
     documentSplitDividers.forEach(d=>d.remove());documentSplitDividers=[];
     if(layoutPct!==null){applyScrollPct(editor,layoutPct);applyScrollPct(documentSplitScroll,layoutPct);}
     return;
   }
+  const pendingMirrorPositions=[];
   for(const id of documentSplitIds){
     if(id===activeTabId)continue;
     const tab=tabs.find(t=>t.id===id);
@@ -3903,9 +3927,9 @@ function renderDocumentSplits(){
     if(!mirror){
       mirror=makeDocumentSplitMirror(id);documentSplitMirrors.set(id,mirror);
       documentSplitMain.appendChild(mirror.pane);
-      mirror.node.value=tab.content;restoreDocumentSplitMirrorPosition(mirror.node,documentSplitPositions.get(id));
+      mirror.node.value=tab.content;pendingMirrorPositions.push([mirror.node,documentSplitPositions.get(id)]);
     }else if(mirror.node.value!==tab.content){
-      mirror.node.value=tab.content;restoreDocumentSplitMirrorPosition(mirror.node,documentSplitPositions.get(id));
+      mirror.node.value=tab.content;pendingMirrorPositions.push([mirror.node,documentSplitPositions.get(id)]);
     }
     updateDocumentSplitHeader(mirror.header,tab,tab.dirty);
     mirror.node.setAttribute('aria-label','Activate '+tab.name+' for editing');
@@ -3917,6 +3941,7 @@ function renderDocumentSplits(){
   }
   documentSplitWeights=normalizeDocumentSplitWeights(documentSplitWeights,documentSplitMain.clientWidth-7*(documentSplitIds.length-1));
   updateDocumentSplitWidths();
+  for(const [node,position] of pendingMirrorPositions)restoreDocumentSplitMirrorPosition(node,position);
   if(layoutPct!==null){documentSplitScroll.scrollTop=0;applyScrollPct(editor,layoutPct);}
 }
 function openDocumentSplit(id){
@@ -3956,17 +3981,18 @@ function moveDocumentSplit(id,target,edge){
 }
 function closeDocumentSplitMenu(){if(documentSplitMenu)documentSplitMenu.remove();documentSplitMenu=null;}
 function showDocumentSplitMenu(id,x,y,anchor){
-  if(!splitLayoutAvailable()||!tabs.some(t=>t.id===id))return;
+  const owner=tabs.find(t=>t.id===id);
+  if(!splitLayoutAvailable()||!owner)return;
   reconcileDocumentSplitLayout();closeDocumentSplitMenu();
   const menu=document.createElement('div');menu.id='document-split-menu';menu.setAttribute('role','menu');documentSplitMenu=menu;
   function item(label,action,disabled=false){
     const button=document.createElement('button');button.type='button';button.textContent=label;button.disabled=disabled;
-    button.setAttribute('role','menuitem');button.addEventListener('click',()=>{closeDocumentSplitMenu();action();});menu.appendChild(button);
+    button.setAttribute('role','menuitem');button.addEventListener('click',()=>{closeDocumentSplitMenu();if(tabs.includes(owner)&&splitLayoutAvailable())action();});menu.appendChild(button);
   }
   const visible=documentSplitIds.includes(id);
   if(!visible)item('Open in split view',()=>openDocumentSplit(id),documentSplitIds.length>=MAX_DOCUMENT_SPLITS);
   if(visible&&documentSplitIds.length===1)
-    for(const tab of tabs.filter(t=>t.id!==id))item('Split with '+(tab.label||tab.name),()=>openDocumentSplit(tab.id));
+    for(const tab of tabs.filter(t=>t.id!==id))item('Split with '+(tab.label||tab.name),()=>{if(tabs.includes(tab))openDocumentSplit(tab.id);});
   item('New document in split view',newDocumentSplit,documentSplitIds.length>=MAX_DOCUMENT_SPLITS);
   if(documentSplitIds.length>1){
     documentSplitIds.forEach((target,i)=>{if(target!==id)item('Move to view '+(i+1),()=>moveDocumentSplit(id,target,null));});
@@ -4046,9 +4072,9 @@ window.addEventListener('pointermove',event=>{
 window.addEventListener('pointerup',event=>stopDocumentSplitDrag(event));
 window.addEventListener('pointercancel',event=>stopDocumentSplitDrag(event,true));
 window.addEventListener('keydown',event=>{if(event.key==='Escape'&&documentSplitDrag){event.preventDefault();event.stopPropagation();stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);}},true);
-window.addEventListener('blur',()=>{closeDocumentSplitMenu();if(documentSplitDrag)stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);});
+window.addEventListener('blur',()=>{cancelDocumentSplitResize();closeDocumentSplitMenu();if(documentSplitDrag)stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);});
 document.addEventListener('pointerdown',event=>{if(documentSplitMenu&&!documentSplitMenu.contains(event.target))closeDocumentSplitMenu();},true);
-window.addEventListener('resize',()=>{closeDocumentSplitMenu();if(documentSplitDrag)stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);renderDocumentSplits();});
+window.addEventListener('resize',()=>{cancelDocumentSplitResize();closeDocumentSplitMenu();if(documentSplitDrag)stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);renderDocumentSplits();});
 
 
 function renderTabs() {
@@ -4147,7 +4173,7 @@ function switchTab(id) {
   document.getElementById('filename-input').value = tab.name;
   fileHandle = tab.handle;
   isDirty    = tab.dirty;
-  lastSavedContent = tab.dirty ? '' : tab.content;
+  lastSavedContent = typeof tab.savedText==='string'?tab.savedText:(tab.dirty?'':tab.content);
   const seedWords = tab.content.trim() === '' ? 0 : tab.content.trim().split(/\s+/).length;
   seedMilestones(seedWords);
   editor.readOnly = tab.readonly === true;
@@ -4221,7 +4247,7 @@ async function closeTab(id) {
     document.getElementById('filename-input').value = newActive.name;
     fileHandle   = newActive.handle;
     isDirty      = newActive.dirty;
-    lastSavedContent = newActive.dirty ? '' : newActive.content;
+    lastSavedContent = typeof newActive.savedText==='string'?newActive.savedText:(newActive.dirty?'':newActive.content);
     const seedWords = newActive.content.trim() === '' ? 0 : newActive.content.trim().split(/\s+/).length;
     seedMilestones(seedWords);
     editor.readOnly = newActive.readonly === true;
@@ -4231,8 +4257,8 @@ async function closeTab(id) {
   renderTabs();
   scheduleWorkspaceSave();
   if(wasActive){
-    restoreActiveDocumentPosition(documentSplitPositions.get(activeTabId));
     if(currentMode!=='preview')editor.focus();
+    restoreActiveDocumentPosition(documentSplitPositions.get(activeTabId));
     updateCursor();updateSelection();
   }
 }
@@ -4459,18 +4485,17 @@ function markDirty() {
 
 function noteEditorEdit() {
   if(editor.readOnly)return;
+  const tab=getActiveTab();if(!tab)return;
   recordDocumentEdit();
-  markDirty();
-  const tab = getActiveTab();
-  if (tab && !tab.dirty) {
-    tab.dirty = true;
-    renderTabs();
-  }
+  const dirty=documentTextIsDirty(tab,editor.value),changed=tab.dirty!==dirty;
+  tab.content=editor.value;tab.dirty=dirty;isDirty=dirty;
+  scheduleWorkspaceSave();
+  if(changed)renderTabs();
 }
 function markClean() {
   isDirty = false;
   lastSavedContent = editor.value;
-  const tab=getActiveTab();if(tab){tab.dirty=false;tab.content=editor.value;}
+  const tab=getActiveTab();if(tab){tab.dirty=false;tab.content=editor.value;rememberSavedDocumentText(tab,editor.value);}
   scheduleWorkspaceSave();
 }
 
@@ -4492,7 +4517,7 @@ function restoreAutosave() {
       const restore = confirm('An autosaved draft of "' + (data.filename || 'untitled') + '" was found from ' + dt + '.\n\nRestore it?');
       if (restore) {
         editor.value = data.content;
-        const tab=getActiveTab();if(tab){resetDocumentEditHistory(tab);tab.content=data.content;}
+        const tab=getActiveTab();if(tab){resetDocumentEditHistory(tab);delete tab.savedText;tab.content=editor.value;tab.dirty=true;}
         document.getElementById('filename-input').value = data.filename || 'untitled.txt';
         markDirty();
         const seedWords = data.content.trim() === '' ? 0 : data.content.trim().split(/\s+/).length;

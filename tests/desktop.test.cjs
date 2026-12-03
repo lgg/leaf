@@ -321,7 +321,7 @@ test('native save calls are serialized so concurrent file writes cannot use stal
   const observed = [];
   let focused={id:1};
   const targets=[];
-  const call = new Function('save','current', 'let saveQueue = Promise.resolve(); ' + code +
+  const call = new Function('save','current', 'let saveQueue = Promise.resolve(),closing=false,restoring=false; ' + code +
     '; return queuedSave;')(async (saveAs,tab) => {
       targets.push(tab.id);
       active++;
@@ -504,7 +504,7 @@ test('native close blocks duplicate requests until recovery is flushed and permi
   assert.ok(start >= 0 && end > start);
   const source = bridge.slice(start, end + 2);
   const create = new Function('win','tabs','confirm','saveActiveTabState','flushSession','alert','safeError',
-    'let closing=false,updateApproved=false; ' + source + '; return () => closing;');
+    'let closing=false,updateApproved=false,restoring=false,startupRestore=null,saveQueue=Promise.resolve();const document={body:{inert:false}}; ' + source + '; return () => closing;');
   let callback;
   let discarded = 0;
   let prevented = 0;
@@ -520,6 +520,7 @@ test('native close blocks duplicate requests until recovery is flushed and permi
   const evt = () => ({preventDefault() {prevented++;}});
   const first = callback(evt());
   const duplicate = callback(evt());
+  await Promise.resolve();
   assert.equal(prevented, 2, 'both OS close events must be intercepted');
   assert.equal(discarded, 1, 'prompt once while a close is pending');
   assert.equal(destroyed, 0);
@@ -848,4 +849,26 @@ test('desktop startup blocks editing until the recovery session settles and queu
   assert.ok(source.slice(start,end).includes("body.inert=false;body.removeAttribute('aria-busy');"));
   assert.ok(source.includes('startupRestore=restore();'));
   assert.ok(source.includes('if(startupRestore)await startupRestore;'));
+});
+
+test('close waits for startup and accepted native saves, then snapshots the final document state', async () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf('win.onCloseRequested(async event => {'),end=bridge.indexOf('}).catch(() => {});',start);
+  let onClose,restore,save;const startup=new Promise(ok=>restore=ok),pending=new Promise(ok=>save=ok);
+  const order=[],body={inert:false};
+  const getClosing=new Function('win','tabs','confirm','saveActiveTabState','flushSession','alert','safeError','document','startupRestore','saveQueue',
+    'let closing=false,updateApproved=false,restoring=true;'+bridge.slice(start,end+2)+';return ()=>closing;')(
+    {onCloseRequested(fn){onClose=fn;return {catch(){}}},destroy:async()=>order.push('destroy')},[{dirty:true}],()=>true,
+    ()=>order.push('snapshot'),async()=>order.push('flush'),()=>{},String,{body},startup,pending);
+  const result=onClose({preventDefault(){}});
+  assert.equal(getClosing(),true);assert.deepEqual(order,[]);
+  restore();await Promise.resolve();assert.equal(body.inert,true);assert.deepEqual(order,[]);
+  save();await result;assert.deepEqual(order,['snapshot','flush','destroy']);
+});
+test('empty unsaved recovery draft is not silently marked clean', () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf('  function restoredTab('),end=bridge.indexOf('  async function restore()',start);
+  const restored=new Function(bridge.slice(start,end)+';return restoredTab;')({}); 
+  const tab=restored({saved:{name:'empty.txt',draft:'',dirty:true},disk:null},1,[]);
+  assert.equal(tab.dirty,true);assert.equal(tab.content,'');
 });

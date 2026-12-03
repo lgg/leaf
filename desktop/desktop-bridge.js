@@ -95,7 +95,7 @@
       // Without a valid original recovery session, desktop_save_session must
       // never create a replacement. Only permit exit after drafts are saved.
       if (tabs.some(tab => !tab.readonly &&
-          (tab.dirty || (!tab.nativePath && tab.content.trim())))) {
+          (tab.dirty || (!tab.nativePath && tab.content!=='')))) {
         throw new Error('Recovery storage is blocked. Use Save As for every unsaved draft before closing.');
       }
       return;
@@ -147,6 +147,7 @@
         const position=captureDocumentSplitPosition(editor);
         editor.value = existing.content;
         resetDocumentEditHistory(existing);
+        rememberSavedDocumentText(existing,editor.value);
         restoreDocumentSplitPosition(editor,position);
         document.getElementById('filename-input').value = existing.name;
         isDirty = false;
@@ -176,6 +177,7 @@
     if(typeof documentScrollRevision!=='undefined')documentScrollRevision++;
     editor.value = doc.content;
     if(typeof resetDocumentEditHistory==='function')resetDocumentEditHistory(tab);
+    if(typeof rememberSavedDocumentText==='function')rememberSavedDocumentText(tab,editor.value);
     documentSplitPositions.delete(tab.id);
     restoreDocumentSplitPosition(editor,null);
     documentSplitScroll.scrollTop=0;
@@ -194,9 +196,10 @@
   }
 
   async function open() {
+    if(closing||restoring)return false;
     try {
       const doc = await invoke('desktop_open_dialog');
-      if (doc) showDocument(doc);
+      if (doc&&!closing) showDocument(doc);
       return !!doc;
     } catch (error) {
       alert('Could not open file: ' + safeError(error));
@@ -260,6 +263,7 @@
   // Bind each queued operation to the originating document; use its latest revision
   // when the write starts, never the document that happens to be focused then.
   function queuedSave(saveAs) {
+    if(closing||restoring)return Promise.resolve(false);
     const tab = current();
     const operation = saveQueue.catch(() => {}).then(() => save(saveAs, tab));
     saveQueue = operation.catch(() => {});
@@ -270,7 +274,7 @@
     const saved = item.saved;
     const disk = item.disk;
     let content = disk ? disk.content : (saved.draft || '');
-    let dirty = !disk && !!content;
+    let dirty = !disk && (Boolean(saved.dirty)||!!content);
     let nativePath = disk ? disk.path : null;
     let nativeRev = disk ? disk.revision : null;
     if (disk && saved.dirty && typeof saved.draft === 'string' &&
@@ -330,7 +334,8 @@
       readonly: false,
       nativePath,
       nativeRev,
-      nativeEol: disk ? (disk.lineEnding || 'lf') : 'lf'
+      nativeEol: disk ? (disk.lineEnding || 'lf') : 'lf',
+      ...(disk&&!dirty?{savedText:disk.content}:{})
     };
   }
 
@@ -617,17 +622,23 @@
       // while the recovery session is still being written.
       event.preventDefault();
       if (closing) return;
-      saveActiveTabState();
-      if (!updateApproved && tabs.some(tab => tab.dirty) &&
-          !confirm('Unsaved edits exist. Leaf will keep recovery drafts. Exit without saving them to disk?')) {
-        return;
-      }
-      closing = true; // Guard before awaiting the asynchronous session write.
+      closing = true;
+      const body=document.body;
       try {
+        // Finish startup and already accepted disk saves before taking the
+        // final recovery snapshot. No new saves/opens may enter while closing.
+        if(restoring&&startupRestore)await startupRestore;
+        body.inert=true;
+        await saveQueue;
+        saveActiveTabState();
+        if (!updateApproved && tabs.some(tab => tab.dirty) &&
+            !confirm('Unsaved edits exist. Leaf will keep recovery drafts. Exit without saving them to disk?')) {
+          closing=false;body.inert=false;return;
+        }
         await flushSession();
         await win.destroy();
       } catch (error) {
-        closing = false; // Let the user retry after a failed session write.
+        closing = false;body.inert=false;
         alert('Cannot save the recovery session. Leaf remains open: ' + safeError(error));
       }
     }).catch(() => {});
@@ -638,11 +649,12 @@
     tauri.webview.getCurrentWebview().onDragDropEvent(async event => {
       if (event.payload.type !== 'drop') return;
       if(startupRestore)await startupRestore;
+      if(closing)return;
       for (const path of event.payload.paths || []) {
         if (!/\.(md|txt)$/i.test(path)) continue;
         try {
           const doc = await invoke('desktop_open_path', {path});
-          showDocument(doc);
+          if(!closing)showDocument(doc);
         } catch (error) {
           alert('Could not open dropped file: ' + safeError(error));
         }

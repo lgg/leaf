@@ -2,6 +2,9 @@
 
 ## Unreleased — split and native typography audit
 
+- Track the last saved text per document so undo/redo can restore a clean state without erasing recovered unsaved drafts. Wait for in-flight native saves before closing, block new operations during shutdown, and preserve empty dirty recovery drafts.
+- Restore mirror scrolling only after pane geometry is applied; invalidate stale resize and context-menu actions. Reject invalid font catalog replies and control characters consistently across native and JavaScript boundaries.
+
 - Isolate bounded undo/redo histories per document, including keyboard shortcuts and platform history events; reset history on explicit disk reload. Prevent stale mirror events from targeting recovered tabs with reused IDs.
 - Preserve an explicitly selected system font when switching to the black theme. Remove delayed README cursor restoration that could affect a subsequent document.
 - Capture inactive view scroll positions before the layout changes; block startup edits until native session recovery settles, and defer OS drop handling until then. Include programmatic Markdown edits and the CRT Easter egg in document history.
