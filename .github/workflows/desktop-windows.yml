@@ -3,7 +3,9 @@ name: Leaf desktop Windows — self-hosted
 on:
   push:
     # Build the exact merged production tree, not only a pre-merge preview.
-    branches: ['main', 'desktop/**', 'release/**', 'audit/split-font-hardening']
+    branches: ['main', 'desktop/**', 'release/**']
+    paths-ignore:
+      - '.github/workflows/desktop-linux.yml'
   workflow_dispatch:
 
 permissions:

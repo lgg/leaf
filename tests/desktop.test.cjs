@@ -279,7 +279,7 @@ test('binary privacy diagnostic labels reveal no raw host folders', () => {
 
 test('merged main and trusted desktop branches use the privacy-gated self-hosted Windows runner', () => {
   const yaml = fs.readFileSync(path.join(root, '.github/workflows/desktop-windows.yml'), 'utf8').replace(/\r\n/g, '\n');
-  assert.ok(yaml.includes("branches: ['main', 'desktop/**', 'release/**', 'audit/split-font-hardening']"));
+  assert.ok(yaml.includes("branches: ['main', 'desktop/**', 'release/**']"));
   assert.ok(yaml.includes('workflow_dispatch:'));
   assert.ok(yaml.includes('runs-on: [self-hosted, leaf-runner-ci]'));
   assert.ok(yaml.includes('permissions:' + String.fromCharCode(10) + '  contents: read'));
@@ -1026,4 +1026,25 @@ test('updater freezes editor and waits for accepted saves before recovery and ha
     }
     assert.equal(getState().closing,false);
   }
+});
+
+test('native recovery snapshots retain unbound and dirty drafts but not duplicate clean file bodies', () => {
+  const bridge = fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start = bridge.indexOf('  function sessionSnapshot() {');
+  const end = bridge.indexOf('  function storeSession() {', start);
+  assert.ok(start >= 0 && end > start);
+  const documents = [
+    {id:1,name:'saved.md',content:'on disk',nativePath:'synthetic.md',nativeRev:'r1',dirty:false,label:'One',browserTitle:'Journal'},
+    {id:2,name:'draft.txt',content:'unwritten text',nativePath:null,dirty:false},
+    {id:3,name:'changed.md',content:'unsaved edit',nativePath:'other.md',nativeRev:'r2',dirty:true},
+    {id:4,name:'README.md',content:'help',readonly:true}
+  ];
+  const result = new Function('saveActiveTabState','tabs','activeTabId',bridge.slice(start,end)+'return sessionSnapshot();')(()=>{},documents,3);
+  assert.equal(result.activeIndex,2);
+  assert.equal(result.tabs.length,3);
+  assert.equal(result.tabs[0].draft,null);
+  assert.equal(result.tabs[0].revision,'r1');
+  assert.equal(result.tabs[1].draft,'unwritten text');
+  assert.equal(result.tabs[2].draft,'unsaved edit');
+  assert.equal(result.tabs[2].dirty,true);
 });

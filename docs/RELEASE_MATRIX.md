@@ -9,10 +9,10 @@ Windows preview releases are published independently after successful exact-`mai
 | Platform | Release assets | Runner |
 | --- | --- | --- |
 | Windows x64 | Existing `Leaf-Windows-10-11-x64-Portable.zip` and `Leaf-Windows-10-11-x64-Setup.exe` (per-user .NET) | Existing self-hosted `leaf-runner-ci` |
-| Linux x64 | `Leaf-linux-x64.deb`, `Leaf-linux-x64.AppImage` | Self-hosted Linux `leaf-linux-ci` |
+| Linux x64 | `Leaf-linux-x64.deb`, `Leaf-linux-x64.AppImage` | Linux Docker engine on Windows self-hosted `leaf-runner-ci` |
 | macOS universal | `Leaf-macos-universal.dmg`, `Leaf-macos-universal-app.tar.gz` (.app with arm64 + x86_64) | Self-hosted macOS `leaf-runner-macos-ci` |
 
-Do not use GitHub-hosted runners. Do not install system software, Rust/Node/toolchains, SDKs or download bundler prerequisites onto any self-hosted runner without the owner's explicit authorization. Mac runner belongs to a friend and must remain no-install/offline per existing workflow safeguards. Bundle prerequisites must be preinstalled and cached before launching build workflows.
+Do not use GitHub-hosted runners for desktop builds. Windows needs its existing tools, Docker CLI, Buildx and a running Linux Docker engine; Linux dependencies and Rust/Tauri tooling may be fetched only inside the isolated Docker build and its cache, never installed on the Windows host. The Mac runner belongs to a friend and must remain no-install/offline. Mac bundle prerequisites must be preinstalled and cached.
 
 ## Windows
 
@@ -22,11 +22,11 @@ No installer file associations, Explorer `Open with` integration or signed Tauri
 
 ## Linux
 
-`desktop-linux.yml` prepares `.deb` and AppImage after JS/Rust tests; requires a pre-provisioned Linux x64 self-hosted runner, Rust/Node/cargo-tauri, `webkit2gtk-4.1` development files, `pkg-config`, `dpkg-deb` and approved AppImage bundler prerequisites. Prefer an older-compatible build host; AppImage still needs supported WebKitGTK runtime on the target desktop.
+`desktop-linux.yml` builds Linux x64 `.deb` and AppImage from an exact `main` commit on the existing Windows `leaf-runner-ci` through an isolated `linux/amd64` Docker build (Debian Bookworm). Git archive supplies only tracked source; no private host folders are mounted. Node, Rust/Tauri CLI, WebKitGTK, Fontconfig and bundler tools are installed inside the image. JS/Rust tests, package architecture and SHA-256 checks gate the candidate artifact. A separate, least-privilege publisher downloads the exact artifact ID and publishes `v<version>-lgg.1-linux-rc.1` independently of macOS and Windows; existing Windows preview releases are never replaced. Run on version changes or manually from `main`. AppImage still requires a supported target WebKitGTK runtime.
 
 ## macOS
 
-`desktop-macos.yml` targets universal Apple Silicon + Intel `.app` and `.dmg` using pre-existing local tools, both Rust targets and an Apple SDK. It is **manual-dispatch only**, fails if prerequisites are missing, uses `CARGO_NET_OFFLINE=true` and `RUSTUP_AUTO_INSTALL=0`. No toolchain or dependency download may be initiated on the friend's machine. The initial app is ad-hoc signed (not Developer ID notarized) and may require explicit user approval in macOS System Settings.
+`desktop-macos.yml` targets universal Apple Silicon + Intel `.app` and `.dmg` using pre-existing local tools, both Rust targets and an Apple SDK. It is **manual-dispatch only**, fails if prerequisites are missing, uses `CARGO_NET_OFFLINE=true` and `RUSTUP_AUTO_INSTALL=0`. No toolchain or dependency download may be initiated on the friend's machine. The optional `macos-runner-readonly.yml` manual diagnostic checks installed tools and cached targets without downloading or installing anything. The initial app is ad-hoc signed (not Developer ID notarized) and may require explicit user approval in macOS System Settings.
 
 ## Release gates
 
@@ -42,12 +42,12 @@ Tracking: **#12** is the distribution umbrella. Platform-specific implementation
 
 The desktop bridge uses a native compile-time `desktop_platform` command to label Linux/macOS editions correctly and suppress Windows PowerShell/update controls outside Windows. Desktop HTML also has a build-time platform marker for CSS-only hiding before the native bridge loads. Windows updater and its exact downloaded-asset verification remain unchanged.
 
-Linux packaging produces `SHA256SUMS.linux.txt` alongside its .deb/AppImage candidates. The macOS workflow uses Mach-O `arm64` (Rust target `aarch64-apple-darwin`) and `x86_64` when verifying both universal slices with `lipo`, and produces `SHA256SUMS.macos.txt`. These are **source/workflow improvements, not proof of completed builds**. Until approved self-hosted platform runs succeed and manual #11 is checked, do not claim Linux/macOS artifacts are ready.
+Linux packaging produces `SHA256SUMS.linux.txt` alongside its .deb/AppImage candidates. The macOS workflow uses Mach-O `arm64` (Rust target `aarch64-apple-darwin`) and `x86_64` when verifying both universal slices with `lipo`, and produces `SHA256SUMS.macos.txt`. A historical Linux Docker candidate succeeded on 2026-12-02; current-version artifacts still require a successful exact-commit build and publication. Automated packaging does not replace manual acceptance in #11.
 
 
 ## Final packaging and native-save safety checks
 
-The Linux runner now requires preinstalled Rust x64 target and offline Cargo/Rustup mode; it validates the resulting `.deb` metadata, executable AppImage and a local SHA-256 manifest before upload. The macOS workflow similarly verifies the ad-hoc app code signature, both universal Mach-O slices, the DMG and its producer hash manifest. None of these checks authorizes installing or downloading missing tools on the friend's macOS worker. The existing manual-dispatch requirement remains.
+The Windows-hosted Linux Docker job verifies the existing Linux engine and Buildx, installs build dependencies only in the image, and validates `.deb` metadata, AppImage architecture and a SHA-256 manifest before upload. The macOS workflow similarly verifies the ad-hoc app code signature, both universal Mach-O slices, the DMG and its producer hash manifest. None of these checks authorizes installing or downloading missing tools on the friend's macOS worker. The existing manual-dispatch requirement remains.
 
 The full release workflow first removes old `release-input` / `release-assets` staging directories from its **own workspace** on the Windows self-hosted runner, verifies Linux and macOS producer manifests against their exact named packages and only then builds the six-asset combined SHA-256 manifest. Its stable publication gate remains manual acceptance **#11**.
 

@@ -24,7 +24,8 @@ test('builds stay self-hosted and never automatically distribute unverified bina
   const linux = read('.github/workflows/desktop-linux.yml');
   const mac = read('.github/workflows/desktop-macos.yml');
   assert.match(win, /leaf-runner-ci/);
-  assert.match(linux, /leaf-linux-ci/);
+  assert.match(linux, /runs-on: \[self-hosted, leaf-runner-ci, Windows, X64\]/);
+  assert.doesNotMatch(linux, /leaf-linux-ci/);
   assert.match(mac, /leaf-runner-macos-ci/);
   for (const workflow of [linux, mac]) {
     assert.match(workflow, /workflow_dispatch:/);
@@ -95,7 +96,7 @@ test('full desktop release uses existing Windows Setup and the consolidated manu
 });
 
 
-test('cross-platform build workflows require no installations and verify both macOS binary architectures', () => {
+test('cross-platform build workflows isolate Linux dependencies in Docker and verify both macOS binary architectures', () => {
   const linux = read('.github/workflows/desktop-linux.yml');
   const mac = read('.github/workflows/desktop-macos.yml');
   const stage = read('desktop/stage.cjs');
@@ -115,8 +116,19 @@ test('Linux and macOS build candidates are integrity-checked before release', ()
   const linux = read('.github/workflows/desktop-linux.yml');
   const mac = read('.github/workflows/desktop-macos.yml');
   const release = read('.github/workflows/desktop-release.yml');
-  assert.match(linux, /CARGO_NET_OFFLINE: 'true'/);
-  assert.match(linux, /RUSTUP_AUTO_INSTALL: '0'/);
+  assert.match(linux, /docker info --format/);
+  assert.match(linux, /docker buildx build --platform linux\/amd64/);
+  assert.match(linux, /git archive --format=tar/);
+  assert.match(linux, /FROM rust:1-bookworm AS build/);
+  assert.match(linux, /libfontconfig1-dev/);
+  assert.match(linux, /FROM scratch AS packages/);
+  assert.match(linux, /artifact-ids: \$\{\{ needs\.linux-docker\.outputs\.artifact_id \}\}/);
+  assert.match(linux, /linux-rc\.1/);
+  assert.match(linux, /Published release is incomplete; refusing to mutate it/);
+  assert.match(linux, /Published tag provenance mismatch/);
+  assert.match(linux, /Producer SHA-256 mismatch/);
+  assert.match(linux, /permissions:\s*\n\s*contents: read/);
+  assert.match(linux, /needs: linux-docker/);
   assert.match(linux, /dpkg-deb --info/);
   assert.match(linux, /sha256sum -c SHA256SUMS\.linux\.txt/);
   assert.match(mac, /codesign --verify --deep --strict/);

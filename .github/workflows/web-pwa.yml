@@ -5,7 +5,8 @@ on:
     branches:
       - main
       - 'security/**'
-      - 'audit/split-font-hardening'
+    paths-ignore:
+      - '.github/workflows/desktop-linux.yml'
   workflow_dispatch:
 
 permissions:

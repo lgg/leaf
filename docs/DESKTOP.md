@@ -1,6 +1,6 @@
 # Leaf desktop implementation and release gates
 
-**Fork version:** v1.11.4-lgg.1 source / next Windows prerelease (Portable ZIP and existing .NET per-user Setup). Cross-platform Linux/macOS release is pending real build/GUI acceptance.
+**Fork version:** v1.13.3-lgg.1. Windows prerelease (Portable ZIP and existing .NET per-user Setup) is published. Linux x64 packaging uses Docker on the Windows runner and publishes a separately verified prerelease; manual GUI acceptance and macOS build remain pending. See [release matrix](RELEASE_MATRIX.md).
 
 ## Isolation and persistence
 

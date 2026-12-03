@@ -10,6 +10,7 @@ A distraction-free Markdown and plain-text editor.<br>
 Offline-capable in your browser, on mobile, and on Windows.
 
 [![Open Leaf in your browser](https://img.shields.io/badge/OPEN%20WEB%20EDITOR-8b6e4e?style=for-the-badge&logo=googlechrome&logoColor=white)](https://lgg.github.io/leaf/editor.html)
+[![Linux preview downloads](https://img.shields.io/badge/LINUX%20PREVIEW-454545?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/lgg/leaf/releases) · [Platform build status and requirements](docs/RELEASE_MATRIX.md)
 [![Windows preview downloads](https://img.shields.io/badge/WINDOWS%20PREVIEW-454545?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/lgg/leaf/releases)
 
 ![Fork version v1.13.3-lgg.1](https://img.shields.io/badge/version-v1.13.3--lgg.1-8b6e4e)
