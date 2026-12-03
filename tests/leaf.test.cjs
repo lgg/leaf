@@ -1230,12 +1230,16 @@ test('split controller activates the real editor, preserves drafts and cursor, a
     remove(){this.isConnected=false;if(this.parentElement)this.parentElement.children=this.parentElement.children.filter(n=>n!==this);}
     setAttribute(){}
     addEventListener(type,cb){(this.events[type]??=[]).push(cb);}
-    emit(type,event={}){for(const cb of this.events[type]||[])cb(event);}
+    removeEventListener(type,cb){this.events[type]=(this.events[type]||[]).filter(fn=>fn!==cb);}
+    setPointerCapture(id){this.capture=id;}
+    hasPointerCapture(id){return this.capture===id;}
+    releasePointerCapture(id){if(this.capture===id)this.capture=null;}
+    emit(type,event={}){for(const cb of [...(this.events[type]||[])])cb({type,...event});}
     setSelectionRange(start,end,direction){this.selectionStart=start;this.selectionEnd=end;this.selectionDirection=direction;}
     focus(){}
   }
   const main=new Node(),scroll=new Node(),editor=new Node(),filename=new Node();
-  main.appendChild(scroll);scroll.appendChild(editor);
+  main.clientWidth=1000;main.appendChild(scroll);scroll.appendChild(editor);
   const document={getElementById:id=>({main,'editor-scroll':scroll,'filename-input':filename}[id]),
     createElement:()=>new Node(),querySelectorAll:()=>[],addEventListener(){}};
   const window={addEventListener(){}};
@@ -1249,7 +1253,7 @@ test('split controller activates the real editor, preserves drafts and cursor, a
     "function setMode(mode){currentMode=mode;renderDocumentSplits()}"+
     scrollHelpers+controller+saveAndSwitch+
     ";return {openDocumentSplit,removeDocumentSplit,exitDocumentSplits,moveDocumentSplit,switchTab,setMode,renderDocumentSplits,"+
-    "state:()=>({ids:documentSplitIds.slice(),active:activeTabId,mirrors:documentSplitMirrors,weights:documentSplitWeights.slice()}),"+
+    "state:()=>({ids:documentSplitIds.slice(),active:activeTabId,mirrors:documentSplitMirrors,weights:documentSplitWeights.slice(),dividers:documentSplitDividers.slice(),resizing:!!documentSplitResize}),"+
     "dirty:()=>{isDirty=true}};")(document,window,editor,documents);
   harness.renderDocumentSplits();
   for(const id of [2,3,4,5])harness.openDocumentSplit(id);
@@ -1269,7 +1273,17 @@ test('split controller activates the real editor, preserves drafts and cursor, a
   assert.equal(editor.value,'unsaved fourth');
   assert.equal(editor.selectionStart,3);
   assert.equal(editor.scrollTop,23);
+  const divider=harness.state().dividers[0];
+  divider.emit('pointerdown',{button:0,isPrimary:true,pointerId:8,clientX:240,preventDefault(){}});
+  assert.equal(harness.state().resizing,true);
+  divider.emit('pointermove',{pointerId:8,clientX:280});
+  const resized=harness.state().weights;
+  assert.ok(resized[0]>resized[1]);
   harness.moveDocumentSplit(4,1,null);
+  assert.equal(harness.state().resizing,false);
+  assert.equal(divider.capture,null);
+  divider.emit('pointermove',{pointerId:8,clientX:800});
+  assert.deepEqual(harness.state().weights,resized);
   assert.deepEqual(harness.state().ids,[4,2,3,1]);
   harness.removeDocumentSplit(4);
   assert.equal(documents.length,5);
@@ -1575,4 +1589,38 @@ test('IME composition is one undo transaction and cannot modify another document
   api.switchTo(first);
   assert.equal(editor.value,'a日本');
   assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'a日');
+});
+
+test('preview scroll is isolated per document and survives editor mirror snapshots', () => {
+  const pos=between('function captureDocumentSplitPosition(', 'function resetDocumentSplitWorkspace(');
+  const scroll=between('function getScrollPct(', 'function makeDocumentScrollGuard(');
+  const mirror=between('function captureDocumentSplitMirrorPosition(', 'function activateDocumentSplitMirror(');
+  const editor={scrollHeight:1000,clientHeight:100,scrollTop:90,scrollLeft:0,selectionStart:2,selectionEnd:3,selectionDirection:'forward',setSelectionRange(a,b,d){this.selectionStart=a;this.selectionEnd=b;this.selectionDirection=d}};
+  const outer={scrollHeight:100,clientHeight:100,scrollTop:0};
+  const preview={scrollHeight:1000,clientHeight:100,scrollTop:450};
+  const api=new Function('editor','documentSplitScroll','preview',
+    "let currentMode='preview',activeTabId=1,scrollSynced=false,documentSplitRenderedVisible=false;"+
+    "const documentSplitPositions=new Map();function getActiveTab(){return {id:activeTabId}}function documentSplitsVisible(){return false}"+
+    scroll+pos+mirror+";return {rememberDocumentSplitPosition,restoreActiveDocumentPosition,storeDocumentSplitMirrorPosition,positions:documentSplitPositions,switchTo:id=>{activeTabId=id}};")(editor,outer,preview);
+  api.rememberDocumentSplitPosition();assert.equal(api.positions.get(1).previewPct,.5);
+  api.switchTo(2);api.restoreActiveDocumentPosition(api.positions.get(2));assert.equal(preview.scrollTop,0);
+  preview.scrollTop=180;api.rememberDocumentSplitPosition();assert.equal(api.positions.get(2).previewPct,.2);
+  api.storeDocumentSplitMirrorPosition(1,editor);assert.equal(api.positions.get(1).previewPct,.5);
+  api.switchTo(1);api.restoreActiveDocumentPosition(api.positions.get(1));assert.equal(preview.scrollTop,450);
+});
+test('real edit notifications keep the current tab content and dirty flag synchronized through undo', () => {
+  const history=between('const DOCUMENT_HISTORY_LIMIT=', '// ── Formatting helpers');
+  const dirty=between('function noteEditorEdit()', 'function markClean()');
+  const tab={content:'original',dirty:false};
+  const editor={value:'original',readOnly:false,selectionStart:8,selectionEnd:8,selectionDirection:'none',scrollTop:0,scrollLeft:0,
+    setSelectionRange(start,end,direction){this.selectionStart=start;this.selectionEnd=end;this.selectionDirection=direction;}};
+  const api=new Function('editor','tab',
+    "let isDirty=false,currentMode='write',renderCount=0;function getActiveTab(){return tab}function scheduleWorkspaceSave(){}"+
+    "function renderTabs(){renderCount++}function updateStats(){}function updateCursor(){}function updateSelection(){}function renderPreview(){}"+
+    history+dirty+";return {prepareDocumentEdit,noteEditorEdit,runDocumentHistory,isDirty:()=>isDirty,renderCount:()=>renderCount};")(editor,tab);
+  api.prepareDocumentEdit();editor.value='edited';api.noteEditorEdit();
+  assert.equal(tab.content,'edited');assert.equal(api.isDirty(),true);assert.equal(tab.dirty,true);
+  api.runDocumentHistory(false);assert.equal(tab.content,'original');assert.equal(api.isDirty(),false);assert.equal(tab.dirty,false);
+  api.runDocumentHistory(true);assert.equal(tab.content,'edited');assert.equal(api.isDirty(),true);
+  assert.equal(api.renderCount(),3);
 });

@@ -4,7 +4,7 @@
 
 - Treat an IME composition as a document-owned undo transaction and ignore stale composing input after switching tabs. Cancel resize operations when pane ownership changes.
 - Track the last saved text per document so undo/redo can restore a clean state without erasing recovered unsaved drafts. Wait for in-flight native saves before closing, block new operations during shutdown, and preserve empty dirty recovery drafts.
-- Restore mirror scrolling only after pane geometry is applied; invalidate stale resize and context-menu actions. Reject invalid font catalog replies and control characters consistently across native and JavaScript boundaries.
+- Restore mirror scrolling only after pane geometry is applied; track preview scroll per document, including transitions through hidden split views, and invalidate stale resize and context-menu actions. Reject invalid font catalog replies and control characters consistently across native and JavaScript boundaries.
 
 - Isolate bounded undo/redo histories per document, including keyboard shortcuts and platform history events; reset history on explicit disk reload. Prevent stale mirror events from targeting recovered tabs with reused IDs.
 - Preserve an explicitly selected system font when switching to the black theme. Remove delayed README cursor restoration that could affect a subsequent document.

@@ -2098,12 +2098,13 @@ function setMode(mode) {
   const scroll = document.getElementById('editor-scroll');
   const editorEl = document.getElementById('editor');
 
-  // Save current scroll position before switching
+  // Save the current document's scroll state before switching modes.
+  rememberDocumentSplitPosition();
   if (currentMode === 'write') {
     globalScrollPct = getScrollPct(editorEl, scroll);
   } else if (currentMode === 'preview' || currentMode === 'split') {
     const max = preview.scrollHeight - preview.clientHeight;
-    if (max > 0) globalScrollPct = preview.scrollTop / max;
+    globalScrollPct = max>0?preview.scrollTop/max:0;
   }
 
   currentMode = mode;
@@ -3761,9 +3762,9 @@ function captureDocumentSplitPosition(node){
   return {start:node.selectionStart,end:node.selectionEnd,direction:node.selectionDirection,scroll:node.scrollTop,left:node.scrollLeft};
 }
 function restoreDocumentSplitPosition(node,position){
-  position=position||{start:0,end:0,direction:'none',scroll:0,left:0};
-  node.setSelectionRange(position.start,position.end,position.direction||'none');
-  node.scrollTop=position.scroll;node.scrollLeft=position.left;
+  position=position||{};
+  node.setSelectionRange(position.start??0,position.end??0,position.direction||'none');
+  node.scrollTop=position.scroll??0;node.scrollLeft=position.left??0;
 }
 function restoreActiveDocumentPosition(position){
   restoreDocumentSplitPosition(editor,position);
@@ -3772,15 +3773,23 @@ function restoreActiveDocumentPosition(position){
     const target=documentSplitsVisible()?editor:(editor.scrollHeight>editor.clientHeight?editor:documentSplitScroll);
     applyScrollPct(target,position.pct);
   }
+  if(currentMode!=='write'&&typeof preview!=='undefined'){
+    const pct=currentMode==='split'&&typeof scrollSynced!=='undefined'&&scrollSynced
+      ? (position?.pct??position?.previewPct??0) : (position?.previewPct??position?.pct??0);
+    // Reset even if the new document is too short to scroll.
+    preview.scrollTop=0;applyScrollPct(preview,pct);
+  }
 }
 function rememberDocumentSplitPosition(){
-  if(getActiveTab()&&currentMode!=='preview'){
-    const position=captureDocumentSplitPosition(editor);
-    position.outerScroll=documentSplitScroll.scrollTop||0;
-    position.split=documentSplitRenderedVisible;
-    position.pct=getScrollPct(editor,documentSplitScroll);
-    documentSplitPositions.set(activeTabId,position);
+  if(!getActiveTab())return;
+  const previous=documentSplitPositions.get(activeTabId)||{};
+  const position=currentMode==='preview'?{...previous}:{...previous,...captureDocumentSplitPosition(editor),
+    outerScroll:documentSplitScroll.scrollTop||0,split:documentSplitRenderedVisible,pct:getScrollPct(editor,documentSplitScroll)};
+  if(currentMode!=='write'&&typeof preview!=='undefined'){
+    const max=preview.scrollHeight-preview.clientHeight;
+    position.previewPct=max>0?preview.scrollTop/max:0;
   }
+  documentSplitPositions.set(activeTabId,position);
 }
 function resetDocumentSplitWorkspace(){
   cancelDocumentSplitResize();
@@ -3896,9 +3905,12 @@ function restoreDocumentSplitMirrorPosition(node,position){
   restoreDocumentSplitPosition(node,position);
   if(position?.split===false&&typeof position.pct==='number')applyScrollPct(node,position.pct);
 }
+function storeDocumentSplitMirrorPosition(id,node){
+  documentSplitPositions.set(id,{...documentSplitPositions.get(id),...captureDocumentSplitMirrorPosition(node)});
+}
 function activateDocumentSplitMirror(id,node){
   if(!tabs.some(t=>t.id===id)||id===activeTabId)return;
-  documentSplitPositions.set(id,captureDocumentSplitMirrorPosition(node));switchTab(id);
+  storeDocumentSplitMirrorPosition(id,node);switchTab(id);
 }
 function makeDocumentSplitMirror(id){
   const owner=tabs.find(tab=>tab.id===id);
@@ -3918,7 +3930,7 @@ function makeDocumentSplitMirror(id){
   node.addEventListener('keydown',event=>{if(event.key!=='Tab'&&event.key!=='Escape'){pointerSelecting=false;activate();}});
   node.addEventListener('pointerup',event=>{if(pointerSelecting){pointerSelecting=false;if(event.button===0)activate();}});
   node.addEventListener('contextmenu',()=>{pointerSelecting=false;});
-  node.addEventListener('scroll',()=>{if(id!==activeTabId&&node.isConnected&&tabs.includes(owner))documentSplitPositions.set(id,captureDocumentSplitMirrorPosition(node));},{passive:true});
+  node.addEventListener('scroll',()=>{if(id!==activeTabId&&node.isConnected&&tabs.includes(owner))storeDocumentSplitMirrorPosition(id,node);},{passive:true});
   pane.append(header,node);return {pane,header,node};
 }
 function renderDocumentSplits(){
@@ -3931,7 +3943,7 @@ function renderDocumentSplits(){
   documentSplitRenderedVisible=visible;documentSplitRenderedActive=activeTabId;
   for(const [id,mirror] of documentSplitMirrors){
     if(id!==activeTabId&&(!visible||!documentSplitIds.includes(id))&&tabs.some(t=>t.id===id))
-      documentSplitPositions.set(id,captureDocumentSplitMirrorPosition(mirror.node));
+      storeDocumentSplitMirrorPosition(id,mirror.node);
   }
   if(!splitLayoutAvailable()){closeDocumentSplitMenu();}
   if(documentSplitDrag&&(!splitLayoutAvailable()||currentMode!=='write'||!tabs.some(t=>t.id===documentSplitDrag.id)))stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);
