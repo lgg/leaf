@@ -829,7 +829,7 @@ test('native file opening preserves named or whitespace-only drafts and uses ori
       "const documentSplitPositions=new Map(),documentSplitScroll={scrollTop:0},document={getElementById:()=>filename};"+
       "function saveActiveTabState(){}function current(){return active}function newTab(){active={id:2};tabs.push(active)}"+
       "function seedMilestones(){}function updateStats(){}function renderTabs(){}function scheduleWorkspaceSave(){}"+
-      "function restoreDocumentSplitPosition(){}function updateCursor(){}function updateSelection(){}"+
+      "function restoreActiveDocumentPosition(){}function updateCursor(){}function updateSelection(){}"+
       code+";return showDocument;")(tabs,Object.assign(editor,{focus(){}}),filename);
     show({path:'test.md',name:'test.md',content:'opened',revision:'new'});
     const keep=draft.name!=='untitled.txt'||draft.content!=='';
@@ -871,4 +871,20 @@ test('empty unsaved recovery draft is not silently marked clean', () => {
   const restored=new Function(bridge.slice(start,end)+';return restoredTab;')({}); 
   const tab=restored({saved:{name:'empty.txt',draft:'',dirty:true},disk:null},1,[]);
   assert.equal(tab.dirty,true);assert.equal(tab.content,'');
+});
+
+test('native reopen commits IME before testing dirty state and keeps the originating draft', () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf('  function refreshCleanTabFromDisk('),end=bridge.indexOf('\n  async function open()',start);
+  const first={id:1,nativePath:'existing.md',nativeRev:'old',name:'existing.md',content:'original',dirty:false};
+  const editor={value:'original'},order=[];
+  const open=new Function('tabs','editor','order',
+    "const documentSplitPositions=new Map();let isDirty=false;function current(){return tabs[0]}"+
+    "function leaveDocumentComposition(){editor.value='draft 日';isDirty=true;order.push('ime')}"+
+    "function saveActiveTabState(){current().content=editor.value;current().dirty=isDirty;order.push('save')}"+
+    "function switchTab(){order.push('switch')}function rememberDocumentSplitPosition(){}function workspaceNotice(){order.push('notice')}"+
+    bridge.slice(start,end)+";return showDocument;")([first],editor,order);
+  open({path:'existing.md',name:'existing.md',content:'new disk',revision:'new'});
+  assert.equal(first.content,'draft 日');assert.equal(first.nativeRev,'old');assert.equal(first.dirty,true);
+  assert.deepEqual(order,['ime','save','switch','notice']);
 });
