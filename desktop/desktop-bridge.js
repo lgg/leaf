@@ -127,7 +127,7 @@
   // Dirty documents always win: never clobber the user's unsaved changes.
   function refreshCleanTabFromDisk(tab, doc) {
     if (tab.dirty || tab.nativeSavePending || tab.nativeRev === doc.revision) return false;
-    tab.content = doc.content;
+    tab.content = doc.content.replace(/\r\n?/g,'\n');
     tab.name = doc.name;
     tab.nativeRev = doc.revision;
     tab.nativeEol = doc.lineEnding || 'lf';
@@ -173,23 +173,23 @@
       tab = current();
     }
     tab.name = doc.name;
-    tab.content = doc.content;
+    tab.content = doc.content.replace(/\r\n?/g,'\n');
     tab.nativePath = doc.path;
     tab.nativeRev = doc.revision;
     tab.nativeEol = doc.lineEnding || 'lf';
     tab.dirty = false;
     tab.handle = null;
     if(typeof documentScrollRevision!=='undefined')documentScrollRevision++;
-    editor.value = doc.content;
+    editor.value = tab.content;
     if(typeof resetDocumentEditHistory==='function')resetDocumentEditHistory(tab);
     if(typeof rememberSavedDocumentText==='function')rememberSavedDocumentText(tab,editor.value);
     documentSplitPositions.delete(tab.id);
     document.getElementById('filename-input').value = doc.name;
     fileHandle = null;
     isDirty = false;
-    lastSavedContent = doc.content;
+    lastSavedContent = tab.content;
     editor.readOnly = false;
-    seedMilestones(doc.content.trim() ? doc.content.trim().split(/\s+/).length : 0);
+    seedMilestones(tab.content.trim() ? tab.content.trim().split(/\s+/).length : 0);
     updateStats();
     if (currentMode !== 'write') renderPreview();
     renderTabs();
@@ -285,12 +285,15 @@
   function restoredTab(item, id, recoveryCopies) {
     const saved = item.saved;
     const disk = item.disk;
-    let content = disk ? disk.content : (saved.draft || '');
+    // Textarea values always use LF. Compare and restore normalized text,
+    // keeping the exact on-disk revision and nativeEol separately for saves.
+    const diskText=disk?disk.content.replace(/\r\n?/g,'\n'):null;
+    const draftText=typeof saved.draft==='string'?saved.draft.replace(/\r\n?/g,'\n'):null;
+    let content = disk ? diskText : (draftText || '');
     let dirty = !disk && (Boolean(saved.dirty)||!!content);
     let nativePath = disk ? disk.path : null;
     let nativeRev = disk ? disk.revision : null;
-    if (disk && saved.dirty && typeof saved.draft === 'string' &&
-        saved.draft !== disk.content) {
+    if (disk && saved.dirty && draftText!==null && draftText!==diskText) {
       // A missing saved revision is also unsafe: never silently bind such
       // a draft to the latest disk contents as though the user approved them.
       const externalChanged = !saved.revision || saved.revision !== disk.revision;
@@ -302,7 +305,7 @@
         '\nCancel: load the current file from disk (draft retained separately).'
       );
       if (answer) {
-        content = saved.draft;
+        content = draftText;
         dirty = true;
         if (externalChanged) {
           // Recovery drafts must NOT gain authorization for an externally
@@ -319,7 +322,7 @@
           name: disk.name.replace(/\.(md|txt)$/i, '') + ' (recovery).md',
           label: (saved.label || disk.name) + ' · recovery',
           browserTitle: '',
-          content: saved.draft,
+          content: draftText,
           handle: null,
           dirty: true,
           readonly: false,
@@ -347,7 +350,7 @@
       nativePath,
       nativeRev,
       nativeEol: disk ? (disk.lineEnding || 'lf') : 'lf',
-      ...(disk&&nativePath?{savedText:disk.content}:{})
+      ...(disk&&nativePath?{savedText:diskText}:{})
     };
   }
 
