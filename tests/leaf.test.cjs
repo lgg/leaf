@@ -141,10 +141,11 @@ test('autosave is bounded, avoids duplicate writes and isolates a conflicting wi
   const latest = timer.jobs.get(timer.next);
   assert.equal(latest.ms,0); // At max-wait a flush is due immediately.
   latest.cb();
-  assert.equal(writes,1);
+  assert.equal(writes,2);
   assert.equal(JSON.parse(data['leaf-workspace-v1']).tabs[0].content,first.editor.value);
+  assert.equal(data['leaf-workspace-v1'],data['leaf-workspace-conflict-first']);
   a.persistWorkspace();
-  assert.equal(writes,1); // Closing immediately after the flush writes nothing.
+  assert.equal(writes,2); // Closing immediately after the flush writes nothing.
 
   const second = {tabs:[{id:2,name:'b.md',content:'in second window',dirty:true}],
     editor:{value:'in second window'},storage,timer,timers,notice:{hidden:true,textContent:''},
@@ -460,7 +461,7 @@ test('recovery button appears only for valid backups; invalid copies do not bloc
     getItem:key=>entries[key]||null
   };
   const code =
-    "const WORKSPACE_CONFLICT_PREFIX='leaf-workspace-conflict-',localStorage=deps.storage;" +
+    "const WORKSPACE_CONFLICT_PREFIX='leaf-workspace-conflict-',WORKSPACE_KEY='leaf-workspace-v1',localStorage=deps.storage;" +
     "const document={getElementById:()=>deps.container};" +
     source + ';return {availableWorkspaceRecoveries,refreshRecoveryControl};';
   const actions = new Function('deps', code)({storage,container});
@@ -1976,4 +1977,16 @@ test('web save preserves CRLF and legacy CR and refuses incomplete Unicode befor
     assert.equal(await api.saveFile(),true);assert.equal(Array.from(body).join(','),Array.from(expected,c=>c.charCodeAt(0)).join(','));
     api.text('bad'+String.fromCharCode(0xd800));assert.equal(await api.saveFile(),false);assert.equal(writes,1);assert.equal(finished,1);
   }
+});
+
+test('a concurrent primary overwrite cannot erase either browser draft journal', () => {
+  const source=between("const WORKSPACE_KEY = 'leaf-workspace-v1';",'function restoreWorkspace(');
+  const data={};let race=null;
+  const storage={getItem:k=>data[k]??null,setItem(k,v){if(k==='leaf-workspace-v1'&&race){const action=race;race=null;action()}data[k]=v},removeItem:k=>delete data[k]};
+  const make=(id,body)=>new Function('storage','id','body',"const localStorage=storage,crypto={randomUUID:()=>id},document={getElementById:()=>({})},window={addEventListener(){}},clearTimeout=()=>{};let activeTabId=1,tabs=[{id:1,name:id+'.md',content:body,dirty:true}];function saveActiveTabState(){}"+source+";return persistWorkspace;")(storage,id,body);
+  const saveA=make('a','draft A'),saveB=make('b','draft B');
+  race=()=>assert.equal(saveB(),true);assert.equal(saveA(),true);
+  assert.equal(JSON.parse(data['leaf-workspace-conflict-a']).tabs[0].content,'draft A');
+  assert.equal(JSON.parse(data['leaf-workspace-conflict-b']).tabs[0].content,'draft B');
+  assert.equal(JSON.parse(data['leaf-workspace-v1']).tabs[0].content,'draft A');
 });
