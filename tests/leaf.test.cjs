@@ -1310,8 +1310,8 @@ test('split position resets when a document has no saved cursor and hidden views
 });
 test('web open never reuses a dirty blank, a real file or readonly help', () => {
   const code=between('function showWebDocument(', 'async function openFileWithHandle(');
-  for(const props of [{dirty:true},{handle:{}},{readonly:true},{content:'   '},{webOpened:true},{name:'named-empty.md'},{}]){
-    const first={id:1,name:props.name||'untitled.txt',content:props.content||'',dirty:!!props.dirty,handle:props.handle||null,readonly:!!props.readonly,webOpened:!!props.webOpened};
+  for(const props of [{dirty:true},{handle:{}},{readonly:true},{content:'   '},{webOpened:true},{webSavePending:true},{name:'named-empty.md'},{}]){
+    const first={id:1,name:props.name||'untitled.txt',content:props.content||'',dirty:!!props.dirty,handle:props.handle||null,readonly:!!props.readonly,webOpened:!!props.webOpened,webSavePending:!!props.webSavePending};
     const docs=[first],editor={value:first.content},filename={value:first.name};
     const fn=new Function('tabs','editor','filename',
       "let active=tabs[0],isDirty=active.dirty,fileHandle=active.handle,currentMode='write';"+
@@ -1321,7 +1321,7 @@ test('web open never reuses a dirty blank, a real file or readonly help', () => 
       "function updateStats(){}function updateCursor(){}function updateSelection(){}function renderTabs(){}"+
       code+";return showWebDocument;")(docs,editor,filename);
     fn('opened.md','new text',null);
-    const protectedDoc=!!(props.dirty||props.handle||props.readonly||props.content||props.webOpened||props.name);
+    const protectedDoc=!!(props.dirty||props.handle||props.readonly||props.content||props.webOpened||props.webSavePending||props.name);
     assert.equal(docs.length,protectedDoc?2:1);
     if(protectedDoc)assert.equal(first.name,props.name||'untitled.txt');
     assert.equal(docs[docs.length-1].content,'new text');
@@ -1585,6 +1585,11 @@ test('IME composition is one undo transaction and cannot modify another document
   api.startDocumentComposition();
   api.input('an');api.input('ani');api.input('a日');
   api.endDocumentComposition();
+  assert.equal(api.staleCompositionInput({inputType:'insertFromComposition'}),false);
+  api.switchTo(second);
+  assert.equal(api.staleCompositionInput({inputType:'insertFromComposition'}),true);
+  api.switchTo(first);
+  assert.equal(api.staleCompositionInput({inputType:'insertFromComposition'}),true);
   assert.equal(first.content,'a日');
   assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'a');assert.equal(first.dirty,false);
   assert.equal(api.runDocumentHistory(true),true);assert.equal(editor.value,'a日');
@@ -1658,7 +1663,7 @@ test('programmatic scroll events do not steal ownership or block an immediate re
   const editor=makeNode(),preview=makeNode(),outer=makeNode(),button=makeNode();
   outer.scrollHeight=outer.clientHeight;
   const document={getElementById:id=>({editor,preview,'editor-scroll':outer,'btn-sync-scroll':button}[id])};
-  const state=new Function('document',"let currentMode='split',scrollSynced=true,lastScrolledPane='editor';function updateSyncIcon(){}function saveSettings(){}"+source+handlers+";return {last:()=>lastScrolledPane,write:writeDocumentScroll};")(document);
+  const state=new Function('document',"let currentMode='split',scrollSynced=true,lastScrolledPane='editor',documentScrollRevision=0;function updateSyncIcon(){}function saveSettings(){}"+source+handlers+";return {last:()=>lastScrolledPane,write:writeDocumentScroll};")(document);
   editor.scrollTop=180;editor.events.scroll();assert.equal(preview.scrollTop,180);assert.equal(state.last(),'editor');
   preview.events.scroll();assert.equal(state.last(),'editor');
   preview.scrollTop=540;preview.events.scroll();assert.equal(editor.scrollTop,540);assert.equal(state.last(),'preview');
@@ -1700,4 +1705,13 @@ test('web open finalizes IME before reusing a tab and resets all view positions 
   open('new.md','new text',null);
   assert.equal(first.content,'日');assert.equal(first.dirty,true);assert.equal(tabs.length,2);
   assert.deepEqual(order,['preview','tabs',null]);
+});
+
+test('close refuses to discard a document while its save is pending', async () => {
+  const code=between('async function closeTab(', "document.getElementById('btn-new-tab')");
+  for(const flag of ['webSavePending','nativeSavePending']){
+    const tab={id:1,name:'draft.md',dirty:false,[flag]:1},notices=[];
+    const close=new Function('tabs','workspaceNotice',"let activeTabId=1;"+code+";return closeTab;")([tab],s=>notices.push(s));
+    await close(1);assert.equal(notices.length,1);assert.match(notices[0],/being saved/);
+  }
 });
