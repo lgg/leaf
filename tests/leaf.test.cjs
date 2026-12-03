@@ -641,7 +641,7 @@ test('fork version matches README, changelog and visible About version', () => {
   const embeddedReadme=html.slice(at,end).replace(/\\`/g, '`').replace(/\\\$\{/g, '${');
   // The GitHub-only hero has remote badges and HTML. Keep the offline help
   // in plain Markdown, with its substantive documentation synchronized.
-  const sharedStart='> **Windows 10/11 x64 early-access release candidate:**';
+  const sharedStart='## Downloads';
   assert.ok(embeddedReadme.includes(sharedStart));
   assert.ok(readme.includes(sharedStart));
   assert.equal(embeddedReadme.slice(embeddedReadme.indexOf(sharedStart)), readme.trimEnd().slice(readme.indexOf(sharedStart)));

@@ -42,7 +42,7 @@ Tracking: **#12** is the distribution umbrella. Platform-specific implementation
 
 The desktop bridge uses a native compile-time `desktop_platform` command to label Linux/macOS editions correctly and suppress Windows PowerShell/update controls outside Windows. Desktop HTML also has a build-time platform marker for CSS-only hiding before the native bridge loads. Windows updater and its exact downloaded-asset verification remain unchanged.
 
-Linux packaging produces `SHA256SUMS.linux.txt` alongside its .deb/AppImage candidates. The macOS workflow uses Mach-O `arm64` (Rust target `aarch64-apple-darwin`) and `x86_64` when verifying both universal slices with `lipo`, and produces `SHA256SUMS.macos.txt`. A historical Linux Docker candidate succeeded on 2026-12-02; current-version artifacts still require a successful exact-commit build and publication. Automated packaging does not replace manual acceptance in #11.
+Linux packaging produces `SHA256SUMS.linux.txt` alongside its .deb/AppImage candidates. The macOS workflow uses Mach-O `arm64` (Rust target `aarch64-apple-darwin`) and `x86_64` when verifying both universal slices with `lipo`, and produces `SHA256SUMS.macos.txt`. Linux v1.13.3 was built, tested and published on 2026-12-03 in [run 47072607367](https://github.com/lgg/leaf/actions/runs/47072607367) at commit `63bd050ab94653a83f9678170e38ef53abb66b2f`. See [the Linux prerelease](https://github.com/lgg/leaf/releases/tag/v1.13.3-lgg.1-linux-rc.1). Automated packaging does not replace manual acceptance in #11.
 
 
 ## Final packaging and native-save safety checks
