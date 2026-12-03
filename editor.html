@@ -4621,26 +4621,45 @@ function persistWorkspace() {
   workspaceSaveTimer = null;
   workspaceFirstEditAt = 0;
   try {
-    const payload = JSON.stringify(workspaceSnapshot());
+    const snapshot=workspaceSnapshot();
+    const payload = JSON.stringify(snapshot);
+    const needsJournal=snapshot.tabs.some(tab=>!tab.readonly&&(tab.dirty||(!tab.webOpened&&tab.content!=='')));
     // Null also matters: a first write must not replace an existing primary
     // that appeared since startup or could not be restored.
     const current = localStorage.getItem(WORKSPACE_KEY);
     if (current !== workspaceLastRaw) workspaceConflictMode = true;
     // A previously successful write is not evidence that recovery still exists.
-    if (payload===workspaceLastPayload && (!workspaceConflictMode ||
-        (workspaceLastConflictPayload===payload && workspaceLastConflictRaw!==null &&
-         localStorage.getItem(workspaceConflictKey)===workspaceLastConflictRaw))) return true;
+    const journalCurrent=workspaceLastConflictPayload===payload&&workspaceLastConflictRaw!==null&&
+      localStorage.getItem(workspaceConflictKey)===workspaceLastConflictRaw;
+    if(payload===workspaceLastPayload&&
+        (!workspaceConflictMode||journalCurrent)&&(!needsJournal||journalCurrent)) return true;
     const raw = JSON.stringify({
       ...JSON.parse(payload), writerId: workspaceWriterId,
       savedAt: new Date().toISOString()
     });
-    const key = workspaceConflictMode ? workspaceConflictKey : WORKSPACE_KEY;
-    // Synchronous localStorage write: no overlapping writes within one page.
-    if (raw !== localStorage.getItem(key)) localStorage.setItem(key, raw);
+    // localStorage read/compare/write is not atomic across browser processes.
+    // Journal this writer's draft FIRST under a unique key; even two windows
+    // racing to write primary cannot erase each other's unsaved bodies.
+    // A duplicate journal is hidden from the recovery UI while primary matches.
+    const writeJournal=()=>{
+      if(raw!==localStorage.getItem(workspaceConflictKey))localStorage.setItem(workspaceConflictKey,raw);
+      workspaceLastConflictPayload=payload;
+      workspaceLastConflictRaw=raw;
+    };
+    if(workspaceConflictMode||needsJournal)writeJournal();
+    if(!workspaceConflictMode&&localStorage.getItem(WORKSPACE_KEY)!==current)workspaceConflictMode=true;
+    if(workspaceConflictMode){
+      if(workspaceLastConflictRaw!==raw)writeJournal();
+    }else{
+      if(raw!==localStorage.getItem(WORKSPACE_KEY))localStorage.setItem(WORKSPACE_KEY,raw);
+      // A clean workspace no longer needs this writer's emergency draft.
+      if(!needsJournal&&workspaceLastConflictRaw!==null){
+        localStorage.removeItem(workspaceConflictKey);
+        workspaceLastConflictRaw=null;workspaceLastConflictPayload=null;
+      }
+    }
     workspaceLastPayload = payload;
     if (workspaceConflictMode) {
-      workspaceLastConflictPayload = payload;
-      workspaceLastConflictRaw = raw;
       workspaceNotice('Another Leaf window changed this workspace. Your edits are saved in a separate local recovery copy.');
       if(typeof refreshRecoveryControl==='function')refreshRecoveryControl();
     } else {
@@ -4731,11 +4750,13 @@ function restoreWorkspace(backupRaw = null) {
 function availableWorkspaceRecoveries() {
   const results = [];
   try {
+    const primaryRaw=localStorage.getItem(WORKSPACE_KEY);
     for (let index = 0; index < localStorage.length; index++) {
       const key = localStorage.key(index);
       if (!key || !key.startsWith(WORKSPACE_CONFLICT_PREFIX)) continue;
       try {
         const raw = localStorage.getItem(key);
+        if(raw===primaryRaw)continue;
         const data = JSON.parse(raw);
         if (data && Array.isArray(data.tabs) && data.tabs.length) {
           results.push({key, raw, savedAt: typeof data.savedAt==='string'?data.savedAt:''});
