@@ -1749,3 +1749,21 @@ test('resize into a compact viewport exits Markdown side-by-side mode', () => {
   resize();assert.deepEqual(calls,['preview']);
   api.wide();resize();assert.deepEqual(calls,['preview','render']);
 });
+
+test('changing typography preserves each visible pane scroll independently without moving the caret', () => {
+  const helper=between('function applyDocumentTypography(', 'function splitLayoutAvailable(');
+  const scroll=between('function getScrollPct(', 'function makeDocumentScrollGuard(');
+  const makeNode=(top,height=1000)=>({scrollTop:top,scrollHeight:height,clientHeight:100,selectionStart:2,selectionEnd:5,isConnected:true});
+  const editor=makeNode(180),outer=makeNode(0,100),preview=makeNode(450),mirror=makeNode(720);
+  const values={};
+  const document={documentElement:{style:{getPropertyValue:k=>values[k]||'',setProperty(k,v){values[k]=v;editor.scrollHeight=1900;preview.scrollHeight=1900;mirror.scrollHeight=1900;}}}};
+  const api=new Function('document','editor','documentSplitScroll','preview','mirror',
+    "let currentMode='split',documentScrollRevision=0;const documentSplitMirrors=new Map([[2,{node:mirror}]]);"+
+    scroll+helper+";return {applyDocumentTypography,consumeDocumentScrollWrite,revision:()=>documentScrollRevision};")(document,editor,outer,preview,mirror);
+  api.applyDocumentTypography({'--editor-font':'Arial','--editor-weight':'400'});
+  assert.equal(editor.scrollTop,360);assert.equal(preview.scrollTop,900);assert.equal(mirror.scrollTop,1440);
+  assert.equal(editor.selectionStart,2);assert.equal(editor.selectionEnd,5);
+  assert.equal(api.revision(),1);assert.equal(api.consumeDocumentScrollWrite(editor),true);
+  assert.equal(api.consumeDocumentScrollWrite(preview),true);assert.equal(api.consumeDocumentScrollWrite(mirror),true);
+  api.applyDocumentTypography({'--editor-font':'Arial','--editor-weight':'400'});assert.equal(api.revision(),1);
+});
