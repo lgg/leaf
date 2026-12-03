@@ -327,7 +327,9 @@
     let dirty = !disk && (Boolean(saved.dirty)||!!content);
     let nativePath = disk ? disk.path : null;
     let nativeRev = disk ? disk.revision : null;
-    if (disk && saved.dirty && draftText!==null && draftText!==diskText) {
+    // Some historical sessions may have inconsistent dirty flags. A
+    // distinct persisted draft is evidence of user text regardless of flag.
+    if (disk && draftText!==null && draftText!==diskText) {
       // A missing saved revision is also unsafe: never silently bind such
       // a draft to the latest disk contents as though the user approved them.
       const externalChanged = !saved.revision || saved.revision !== disk.revision;
