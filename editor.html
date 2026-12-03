@@ -2076,12 +2076,16 @@ function renderPreview() { preview.innerHTML = parseMarkdown(editor.value); }
 // ── Document-owned scroll positions ──────────────────────
 // Editor and Preview share a proportion only when synchronization is enabled.
 
+function scrollExtent(node){
+  const max=node.scrollHeight-node.clientHeight;
+  return Number.isFinite(max)?Math.max(0,max):0;
+}
+function scrollFraction(node){
+  const max=scrollExtent(node);
+  return max>0&&Number.isFinite(node.scrollTop)?Math.max(0,Math.min(1,node.scrollTop/max)):0;
+}
 function getScrollPct(editorEl, editorScrollEl) {
-  if (editorEl.scrollHeight > editorEl.clientHeight)
-    return editorEl.scrollTop / (editorEl.scrollHeight - editorEl.clientHeight);
-  if (editorScrollEl.scrollHeight > editorScrollEl.clientHeight)
-    return editorScrollEl.scrollTop / (editorScrollEl.scrollHeight - editorScrollEl.clientHeight);
-  return 0;
+  return scrollFraction(scrollExtent(editorEl)>0?editorEl:editorScrollEl);
 }
 
 // Scroll events are asynchronous and may be coalesced. Record the actual
@@ -2190,15 +2194,17 @@ let lastScrolledPane = 'editor';
     documentScrollRevision++;
     if(currentMode!=='split')return;
     lastScrolledPane='preview';
-    if(scrollSynced)applyScrollPct(editorTarget(),previewEl.scrollTop/(previewEl.scrollHeight-previewEl.clientHeight));
+    if(scrollSynced)applyScrollPct(editorTarget(),scrollFraction(previewEl));
   },{passive:true});
 
   document.getElementById('btn-sync-scroll').addEventListener('click',()=>{
     scrollSynced=!scrollSynced;
+    // Invalidate a mode transition's pending animation-frame restoration.
+    documentScrollRevision++;
     updateSyncIcon();
     if(scrollSynced&&currentMode==='split'){
       if(lastScrolledPane==='preview'&&previewEl.scrollHeight>previewEl.clientHeight)
-        applyScrollPct(editorTarget(),previewEl.scrollTop/(previewEl.scrollHeight-previewEl.clientHeight));
+        applyScrollPct(editorTarget(),scrollFraction(previewEl));
       else applyScrollPct(previewEl,getScrollPct(editorEl,editorScrollEl));
     }
     saveSettings();
@@ -3773,10 +3779,7 @@ function applyDocumentTypography(styles){
   const root=document.documentElement.style;
   const changes=Object.entries(styles).filter(([key,value])=>root.getPropertyValue(key)!==value);
   if(!changes.length)return;
-  const snapshot=node=>{
-    const max=node.scrollHeight-node.clientHeight;
-    return {node,top:node.scrollTop,pct:max>0?Math.max(0,Math.min(1,node.scrollTop/max)):0};
-  };
+  const snapshot=node=>({node,top:node.scrollTop,pct:scrollFraction(node)});
   const editorVisible=currentMode!=='preview';
   const activePosition=editorVisible?{
     pct:getScrollPct(editor,documentSplitScroll),
@@ -3816,10 +3819,15 @@ function restoreActiveDocumentPosition(position){
   writeDocumentScroll(documentSplitScroll,documentSplitsVisible()?0:(position?.outerScroll||0));
   lastScrolledPane=position?.lastScrolledPane==='preview'?'preview':'editor';
   const synced=currentMode==='split'&&typeof scrollSynced!=='undefined'&&scrollSynced;
-  const positions=modeScrollPositions(position,'split',synced,lastScrolledPane);
+  const positions=modeScrollPositions(position,position?.lastViewMode||'split',synced,lastScrolledPane);
+  const target=documentSplitsVisible()?editor:(editor.scrollHeight>editor.clientHeight?editor:documentSplitScroll);
+  const extent=Math.max(0,target.scrollHeight-target.clientHeight);
+  const targetName=target===editor?'inner':'outer';
+  const geometryChanged=position&&Number.isFinite(position.extent)&&
+    (position.extent!==extent||position.scrollTarget!==targetName);
   if(currentMode!=='preview'&&(synced||(position&&typeof position.pct==='number'&&
-      (position.split!==documentSplitsVisible()||(position.editorMode&&position.editorMode!==currentMode))))){
-    const target=documentSplitsVisible()?editor:(editor.scrollHeight>editor.clientHeight?editor:documentSplitScroll);
+      (geometryChanged||position.split!==documentSplitsVisible()||(position.editorMode&&position.editorMode!==currentMode))))){
+    writeDocumentScroll(target===editor?documentSplitScroll:editor,0);
     applyScrollPct(target,positions.editorPct);
   }
   if(currentMode!=='write'&&typeof preview!=='undefined'){
@@ -3832,11 +3840,17 @@ function rememberDocumentSplitPosition(){
   const previous=documentSplitPositions.get(activeTabId)||{};
   const position=currentMode==='preview'?{...previous}:{...previous,...captureDocumentSplitPosition(editor),
     outerScroll:documentSplitScroll.scrollTop||0,split:documentSplitRenderedVisible,editorMode:currentMode,pct:getScrollPct(editor,documentSplitScroll)};
+  if(currentMode!=='preview'){
+    const target=editor.scrollHeight>editor.clientHeight?editor:documentSplitScroll;
+    position.extent=Math.max(0,target.scrollHeight-target.clientHeight);
+    position.scrollTarget=target===editor?'inner':'outer';
+  }
   if(currentMode!=='write'&&typeof preview!=='undefined'){
     const max=preview.scrollHeight-preview.clientHeight;
-    position.previewPct=max>0?preview.scrollTop/max:0;
+    position.previewPct=max>0?Math.max(0,Math.min(1,preview.scrollTop/max)):0;
   }
-  if(currentMode==='split')position.lastScrolledPane=lastScrolledPane;
+  position.lastViewMode=currentMode;
+  position.lastScrolledPane=currentMode==='split'?lastScrolledPane:currentMode==='preview'?'preview':'editor';
   documentSplitPositions.set(activeTabId,position);
 }
 function resetDocumentSplitWorkspace(){
@@ -3946,12 +3960,17 @@ function captureDocumentSplitMirrorPosition(node){
   const position=captureDocumentSplitPosition(node);
   position.split=true;position.editorMode='write';
   const max=node.scrollHeight-node.clientHeight;
-  if(Number.isFinite(max))position.pct=max>0?node.scrollTop/max:0;
+  if(Number.isFinite(max)){
+    position.extent=Math.max(0,max);position.scrollTarget='inner';
+    position.pct=max>0?Math.max(0,Math.min(1,node.scrollTop/max)):0;
+  }
+  // An inactive mirror may be scrolled without changing the last active view.
   return position;
 }
 function restoreDocumentSplitMirrorPosition(node,position){
   restoreDocumentSplitPosition(node,position);
-  if(position?.split===false&&typeof position.pct==='number')applyScrollPct(node,position.pct);
+  if(position&&typeof position.pct==='number'&&(position.split===false||
+      (Number.isFinite(position.extent)&&position.extent!==Math.max(0,node.scrollHeight-node.clientHeight))))applyScrollPct(node,position.pct);
 }
 function storeDocumentSplitMirrorPosition(id,node){
   documentSplitPositions.set(id,{...documentSplitPositions.get(id),...captureDocumentSplitMirrorPosition(node)});
