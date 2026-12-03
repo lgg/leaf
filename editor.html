@@ -2451,6 +2451,7 @@ function showWebDocument(name,text,handle){
   // Never reuse an empty file, readonly help, or a dirty blank draft.
   if(!active||active.readonly||active.handle||active.webOpened||active.name!=='untitled.txt'||isDirty||editor.value!=='')newTab();
   const tab=getActiveTab();
+  if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
   if(typeof documentScrollRevision!=='undefined')documentScrollRevision++;
   tab.name=name;tab.content=text;tab.handle=handle;tab.dirty=false;tab.readonly=false;tab.webOpened=true;
   editor.value=text;editor.readOnly=false;
@@ -2884,6 +2885,7 @@ document.getElementById('settings-ui-font-select').addEventListener('change', e 
 // must never replay an edit belonging to a different document.
 const DOCUMENT_HISTORY_LIMIT=128,DOCUMENT_HISTORY_CHARS=1024*1024;
 const documentEditHistories=new WeakMap();
+let documentComposition=null;
 function rememberSavedDocumentText(tab,text){if(tab)tab.savedText=text;}
 function documentTextIsDirty(tab,text){return typeof tab.savedText!=='string'||tab.savedText!==text;}
 function historySelection(node){
@@ -2941,12 +2943,14 @@ function stepDocumentEdit(history,redo){
 }
 function resetDocumentEditHistory(tab){
   if(tab)documentEditHistories.delete(tab);
+  if(documentComposition?.owner===tab)documentComposition=null;
 }
 function prepareDocumentEdit(){
   const tab=getActiveTab();if(!tab||editor.readOnly)return null;
   const position=historySelection(editor);
   if(!tab.dirty&&typeof tab.savedText!=='string')rememberSavedDocumentText(tab,editor.value);
   let history=documentEditHistories.get(tab);
+  if(documentComposition?.owner===tab&&!documentComposition.committed&&history)return history;
   if(!history||history.text!==editor.value){
     history=makeDocumentEditHistory(editor.value,position);documentEditHistories.set(tab,history);
   }else history.position=position;
@@ -2961,10 +2965,35 @@ function recordDocumentEdit(){
     const position={start:0,end:0,direction:'none',scroll:0,left:0};
     history=makeDocumentEditHistory(previous,position);documentEditHistories.set(tab,history);
   }
+  if(documentComposition?.owner===tab&&!documentComposition.committed)return;
   pushDocumentEdit(history,editor.value,historySelection(editor));
+}
+function startDocumentComposition(){
+  const owner=getActiveTab();if(!owner||editor.readOnly)return;
+  // Finalize any prior local composition before establishing a new baseline.
+  finishDocumentComposition();documentComposition=null;
+  prepareDocumentEdit();documentComposition={owner,committed:false};
+}
+function finishDocumentComposition(){
+  const session=documentComposition;
+  if(!session||session.committed)return;
+  session.committed=true;
+  if(session.owner===getActiveTab()&&!editor.readOnly)noteEditorEdit();
+}
+function endDocumentComposition(){finishDocumentComposition();documentComposition=null;}
+function leaveDocumentComposition(){
+  if(documentComposition?.owner!==getActiveTab())return;
+  // Most platforms synchronously commit on blur. If a composition-end event
+  // is late, retain its owner so composing input cannot modify the next tab.
+  editor.blur?.();finishDocumentComposition();
+}
+function staleCompositionInput(event){
+  return Boolean(documentComposition&&documentComposition.owner!==getActiveTab()&&
+    (event.isComposing||event.inputType==='insertCompositionText'||event.inputType==='deleteCompositionText'||event.inputType==='insertFromComposition'));
 }
 function runDocumentHistory(redo){
   const tab=getActiveTab();if(!tab)return false;
+  if(documentComposition?.owner===tab&&!documentComposition.committed)return false;
   if(editor.readOnly){if(editor.value!==tab.content)editor.value=tab.content;return false;}
   let history=documentEditHistories.get(tab);
   if(!history){
@@ -3020,7 +3049,10 @@ function wrapSelection(before, after) {
 // ── Cursor bottom padding ────────────────────────────────
 
 
+editor.addEventListener('compositionstart',startDocumentComposition);
+editor.addEventListener('compositionend',endDocumentComposition);
 editor.addEventListener('beforeinput',event=>{
+  if(staleCompositionInput(event)){if(event.cancelable)event.preventDefault();return;}
   const action=documentHistoryInput(event);
   if(action){
     if(event.cancelable){event.preventDefault();runDocumentHistory(action==='redo');}
@@ -3029,10 +3061,14 @@ editor.addEventListener('beforeinput',event=>{
   prepareDocumentEdit();
 });
 editor.addEventListener('input', e => {
+  if(staleCompositionInput(e)){
+    const tab=getActiveTab();if(tab&&editor.value!==tab.content)editor.value=tab.content;
+    e.stopImmediatePropagation();return;
+  }
   const action=documentHistoryInput(e);
   if(action){e.stopImmediatePropagation();runDocumentHistory(action==='redo');return;}
   // Smart quotes — runs on input event to play nicely with IME and autocorrect
-  if (smartPunctEnabled && !e.isComposing && !editor.readOnly) {
+  if (smartPunctEnabled && !e.isComposing && !editor.readOnly && !documentComposition) {
     const ch = e.data;
     if (ch === '"' || ch === "'") {
       const pos      = editor.selectionStart;
@@ -3758,8 +3794,9 @@ function resetDocumentSplitWorkspace(){
 function resetDocumentSplitWeights(){cancelDocumentSplitResize();documentSplitWeights=documentSplitIds.map(()=>1);}
 function documentSplitWeightScale(){return documentSplitWeights.reduce((a,b)=>a+b,0)/Math.max(1,documentSplitMain.clientWidth-7*(documentSplitIds.length-1));}
 function reconcileDocumentSplitLayout(){
-  const oldLength=documentSplitIds.length;
-  documentSplitIds=reconcileDocumentSplits(documentSplitIds,tabs.map(t=>t.id),activeTabId,documentSplitLastActive);
+  const oldIds=documentSplitIds,oldLength=oldIds.length;
+  documentSplitIds=reconcileDocumentSplits(oldIds,tabs.map(t=>t.id),activeTabId,documentSplitLastActive);
+  if(oldIds.length!==documentSplitIds.length||oldIds.some((id,i)=>id!==documentSplitIds[i]))cancelDocumentSplitResize();
   documentSplitLastActive=activeTabId;
   if(oldLength!==documentSplitIds.length||documentSplitWeights.length!==documentSplitIds.length)resetDocumentSplitWeights();
   for(const id of documentSplitPositions.keys())if(!tabs.some(t=>t.id===id))documentSplitPositions.delete(id);
@@ -3973,6 +4010,7 @@ function moveDocumentSplit(id,target,edge){
   reconcileDocumentSplitLayout();
   if(!documentSplitIds.includes(target)||target===id)return;
   const next=placeDocumentSplit(documentSplitIds,id,target,edge);
+  cancelDocumentSplitResize();
   const changed=next.length!==documentSplitIds.length;documentSplitIds=next;
   if(changed)resetDocumentSplitWeights();
   // Switch before rendering: the old active tab may no longer be in the layout.
@@ -4166,6 +4204,7 @@ function switchTab(id) {
   if(!tabs.some(tab=>tab.id===id))return;
   if(id===activeTabId){renderTabs();if(currentMode!=='preview')editor.focus();return;}
   documentScrollRevision++;
+  if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
   saveActiveTabState();
   activeTabId = id;
   const tab   = getActiveTab();
@@ -4208,6 +4247,7 @@ async function closeTab(id) {
   const tab = tabs.find(t => t.id === id);
   if (!tab) return;
 
+  if(id===activeTabId&&typeof leaveDocumentComposition==='function')leaveDocumentComposition();
   // Check for unsaved changes
   if (tab.dirty || (id === activeTabId && isDirty)) {
     const answer = confirm('Save "' + tab.name + '" before closing?');
@@ -4375,6 +4415,7 @@ function restoreWorkspace(backupRaw = null) {
       return true;
     });
     if (stored.length === 0) return false;
+    if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
     if(typeof resetDocumentSplitWorkspace==='function')resetDocumentSplitWorkspace();
     tabs = stored.map(tab => ({
       id: tab.id, name: tab.name, label: tab.label || '',

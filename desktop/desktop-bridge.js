@@ -143,6 +143,7 @@
       // Refreshing before switching would overwrite the freshly read content.
       switchTab(existing.id);
       if (refreshCleanTabFromDisk(existing, doc)) {
+        if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
         documentScrollRevision++;
         const position=captureDocumentSplitPosition(editor);
         editor.value = existing.content;
@@ -167,6 +168,7 @@
       newTab();
       tab = current();
     }
+    if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
     tab.name = doc.name;
     tab.content = doc.content;
     tab.nativePath = doc.path;

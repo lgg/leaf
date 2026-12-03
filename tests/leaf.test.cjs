@@ -1512,9 +1512,9 @@ test('history keyboard and native beforeinput events use the active document onl
   const handlers=between("editor.addEventListener('beforeinput',event=>{", "let justPasted = false;");
   const callbacks={};const actions=[];
   const editor={addEventListener:(type,fn)=>{callbacks[type]=fn}};
-  new Function('editor','documentHistoryInput','runDocumentHistory','prepareDocumentEdit',handlers)(
+  new Function('editor','documentHistoryInput','runDocumentHistory','prepareDocumentEdit','staleCompositionInput',handlers)(
     editor,e=>e.inputType==='historyUndo'?'undo':e.inputType==='historyRedo'?'redo':null,
-    redo=>actions.push(redo?'redo':'undo'),()=>actions.push('prepare'));
+    redo=>actions.push(redo?'redo':'undo'),()=>actions.push('prepare'),()=>false);
   let prevented=0,stopped=0;
   callbacks.beforeinput({inputType:'historyUndo',cancelable:true,preventDefault(){prevented++}});
   callbacks.beforeinput({inputType:'historyRedo',cancelable:false});
@@ -1547,4 +1547,32 @@ test('history shortcuts work in non-Latin layouts and do not intercept AltGraph'
   assert.equal(shortcut({key:'я',code:'KeyZ',ctrlKey:true}),'undo');
   assert.equal(shortcut({key:'н',code:'KeyY',ctrlKey:true}),'redo');
   assert.equal(shortcut({key:'z',code:'KeyZ',ctrlKey:true,getModifierState:()=>true}),null);
+});
+
+test('IME composition is one undo transaction and cannot modify another document', () => {
+  const source=between('const DOCUMENT_HISTORY_LIMIT=', '// ── Formatting helpers');
+  const first={id:1,content:'a',dirty:false},second={id:2,content:'second',dirty:false};
+  const editor={value:'a',readOnly:false,selectionStart:1,selectionEnd:1,selectionDirection:'none',scrollTop:0,scrollLeft:0,
+    setSelectionRange(start,end,direction){this.selectionStart=start;this.selectionEnd=end;this.selectionDirection=direction;}};
+  const api=new Function('editor','first',
+    "let active=first,currentMode='write';function getActiveTab(){return active}"+
+    "function noteEditorEdit(){recordDocumentEdit();active.content=editor.value;active.dirty=documentTextIsDirty(active,editor.value)}"+
+    "function updateStats(){}function updateCursor(){}function updateSelection(){}function renderPreview(){}"+
+    source+";return {startDocumentComposition,endDocumentComposition,leaveDocumentComposition,staleCompositionInput,prepareDocumentEdit,runDocumentHistory,"+
+    "input:text=>{prepareDocumentEdit();editor.value=text;noteEditorEdit()},switchTo:tab=>{leaveDocumentComposition();active=tab;editor.value=tab.content;}};")(editor,first);
+  api.startDocumentComposition();
+  api.input('an');api.input('ani');api.input('a日');
+  api.endDocumentComposition();
+  assert.equal(first.content,'a日');
+  assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'a');assert.equal(first.dirty,false);
+  assert.equal(api.runDocumentHistory(true),true);assert.equal(editor.value,'a日');
+  api.startDocumentComposition();api.input('a日本');
+  api.switchTo(second);
+  assert.equal(api.staleCompositionInput({isComposing:true}),true);
+  assert.equal(api.staleCompositionInput({inputType:'insertText'}),false);
+  api.endDocumentComposition();
+  assert.equal(editor.value,'second');
+  api.switchTo(first);
+  assert.equal(editor.value,'a日本');
+  assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'a日');
 });
