@@ -2177,14 +2177,18 @@ let lastScrolledPane = 'editor';
   const editorEl=document.getElementById('editor');
   const editorTarget=()=>editorEl.scrollHeight>editorEl.clientHeight?editorEl:editorScrollEl;
   function onEditorScroll(source){
-    if(consumeDocumentScrollWrite(source)||currentMode!=='split'||source!==editorTarget()||source.scrollHeight<=source.clientHeight)return;
+    if(consumeDocumentScrollWrite(source)||currentMode==='preview'||source!==editorTarget()||source.scrollHeight<=source.clientHeight)return;
+    documentScrollRevision++;
+    if(currentMode!=='split')return;
     lastScrolledPane='editor';
     if(scrollSynced)applyScrollPct(previewEl,getScrollPct(editorEl,editorScrollEl));
   }
   editorScrollEl.addEventListener('scroll',()=>onEditorScroll(editorScrollEl),{passive:true});
   editorEl.addEventListener('scroll',()=>onEditorScroll(editorEl),{passive:true});
   previewEl.addEventListener('scroll',()=>{
-    if(consumeDocumentScrollWrite(previewEl)||currentMode!=='split'||previewEl.scrollHeight<=previewEl.clientHeight)return;
+    if(consumeDocumentScrollWrite(previewEl)||currentMode==='write'||previewEl.scrollHeight<=previewEl.clientHeight)return;
+    documentScrollRevision++;
+    if(currentMode!=='split')return;
     lastScrolledPane='preview';
     if(scrollSynced)applyScrollPct(editorTarget(),previewEl.scrollTop/(previewEl.scrollHeight-previewEl.clientHeight));
   },{passive:true});
@@ -2351,6 +2355,7 @@ function finishDocumentSave(tabId, savedText, handle, filename, originatingTab =
 
 async function saveFile() {
   if (window.leafDesktop) return window.leafDesktop.save();
+  if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
   const originatingTab=getActiveTab();
   if(!originatingTab||originatingTab.readonly)return false;
   // Do not race overlapping writes or file pickers for a single document.
@@ -2415,7 +2420,7 @@ function showWebDocument(name,text,handle){
   if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
   const active=getActiveTab();
   // Never reuse an empty file, readonly help, or a dirty blank draft.
-  if(!active||active.readonly||active.handle||active.webOpened||active.name!=='untitled.txt'||isDirty||editor.value!=='')newTab();
+  if(!active||active.readonly||active.webSavePending||active.handle||active.webOpened||active.name!=='untitled.txt'||isDirty||editor.value!=='')newTab();
   const tab=getActiveTab();
   if(typeof documentScrollRevision!=='undefined')documentScrollRevision++;
   tab.name=name;tab.content=text;tab.handle=handle;tab.dirty=false;tab.readonly=false;tab.webOpened=true;
@@ -2955,15 +2960,25 @@ function finishDocumentComposition(){
   session.committed=true;
   if(session.owner===getActiveTab()&&!editor.readOnly)noteEditorEdit();
 }
-function endDocumentComposition(){finishDocumentComposition();documentComposition=null;}
+function endDocumentComposition(){
+  const session=documentComposition;
+  finishDocumentComposition();documentComposition=null;
+  // The final input may follow compositionend. Accept it in this document
+  // only until a document boundary is crossed or another composition starts.
+  if(session)retiredDocumentComposition=new WeakSet([session.owner]);
+}
 function leaveDocumentComposition(){
   const session=documentComposition;
-  if(!session||session.owner!==getActiveTab())return;
+  if(!session||session.owner!==getActiveTab()){
+    if(retiredDocumentComposition?.has(getActiveTab()))retiredDocumentComposition=new WeakSet();
+    return;
+  }
   // Establish the marker before blur: compositionend can fire synchronously.
   // A weak reference avoids retaining a closed document's content indefinitely.
   retiredDocumentComposition=new WeakSet([session.owner]);
   editor.blur?.();finishDocumentComposition();
   if(documentComposition===session)documentComposition=null;
+  retiredDocumentComposition=new WeakSet();
 }
 function staleCompositionInput(event){
   const compositionInput=event.isComposing||event.inputType==='insertCompositionText'||
@@ -4244,6 +4259,7 @@ function openReadmeTab() {
 async function closeTab(id) {
   const tab = tabs.find(t => t.id === id);
   if (!tab) return;
+  if(tab.webSavePending||tab.nativeSavePending){workspaceNotice('This document is being saved. Close it after saving finishes.');return;}
 
   if(id===activeTabId&&typeof leaveDocumentComposition==='function')leaveDocumentComposition();
   // Check for unsaved changes
@@ -4256,10 +4272,11 @@ async function closeTab(id) {
       // Switch to it and save
       switchTab(id);
       if (!await saveFile()) return;
+      if(id===activeTabId&&typeof leaveDocumentComposition==='function')leaveDocumentComposition();
       // The OS picker / disk write is asynchronous. If typing continued while
       // awaiting Save, do not close and lose edits that were never persisted.
       const afterSave = tabs.find(item => item.id === id);
-      if (afterSave!==tab || afterSave.dirty || (id === activeTabId && isDirty)) {
+      if (afterSave!==tab || afterSave.dirty || afterSave.webSavePending || afterSave.nativeSavePending || (id === activeTabId && isDirty)) {
         workspaceNotice('This document changed during saving. Save again before closing it.');
         return;
       }
@@ -4434,6 +4451,7 @@ function restoreWorkspace(backupRaw = null) {
     updateStats();
     if (currentMode !== 'write') renderPreview();
     renderTabs();
+    if(typeof restoreActiveDocumentPosition==='function')restoreActiveDocumentPosition(null);
     workspaceLastRaw = localStorage.getItem(WORKSPACE_KEY);
     workspaceLastPayload = JSON.stringify(workspaceSnapshot());
     workspaceConflictMode = Boolean(backupRaw);
