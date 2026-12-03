@@ -1208,7 +1208,7 @@ test('document splits retain canonical editor and expose resize and tab actions'
   assert.match(js,/Remove from split view/);
   assert.match(js,/Exit split view/);
   assert.match(js,/setPointerCapture\(id\)/);
-  assert.match(js,/rememberDocumentSplitPosition\(\);\s*tab\.content = editor\.value/);
+  assert.match(js,/function saveActiveTabState\(\)[\s\S]*?rememberDocumentSplitPosition\(\);[\s\S]*?tab\.content = editor\.value/);
   assert.match(html,/\.document-split-divider/);
 });
 
@@ -1248,7 +1248,7 @@ test('split controller activates the real editor, preserves drafts and cursor, a
   editor.value=documents[0].content;filename.value=documents[0].name;
   const harness=new Function('document','window','editor','tabs',
     "let activeTabId=1,nextTabId=6,currentMode='write',justWriteActive=false,isDirty=false,fileHandle=null,lastSavedContent='',lastScrolledPane='editor';"+
-    "function getActiveTab(){return tabs.find(t=>t.id===activeTabId)} function isLeafMobile(){return false}"+
+    "function getActiveTab(){return tabs.find(t=>t.id===activeTabId)} function isLeafMobile(){return false}function recordDocumentEdit(){}function documentTextIsDirty(){return true}"+
     "function seedMilestones(){} function updateStats(){} function renderPreview(){} function scheduleWorkspaceSave(){}"+
     "function updateCursor(){} function updateSelection(){} function renderTabs(){renderDocumentSplits()}"+
     "function setMode(mode){currentMode=mode;renderDocumentSplits()}"+
@@ -1455,7 +1455,7 @@ test('web saves reject overlapping operations on the same tab and release the gu
   let calls=0;
   const save=new Function('tabs','tab','picker','Blob',
     "const window={showSaveFilePicker:()=>picker()},document={getElementById:()=>({value:'note.md'})};"+
-    "let activeTabId=1,fileHandle=null;const editor={value:'draft'};function getActiveTab(){return tab}"+
+    "let activeTabId=1,fileHandle=null,webSaveInProgress=false;const editor={value:'draft'};function getActiveTab(){return tab}function webSaveTargetAvailable(){return true}"+
     "function workspaceNotice(){} function finishDocumentSave(){}"+
     code+";return saveFile;")(tabs,tab,()=>{calls++;return picker()},Blob);
   const first=save();
@@ -1812,4 +1812,36 @@ test('Just Write expires without typing and restores split eligibility even when
   localStorage.setItem=()=>{throw Error('blocked')};localStorage.removeItem=()=>{throw Error('blocked')};
   api.activateJustWrite();assert.equal(api.active(),true);now+=30*60*1000;
   const last=[...jobs.values()][0];jobs.clear();last.fn();assert.equal(api.active(),false);
+});
+
+test('workspace snapshots reconcile unreported editor changes before replacing the saved baseline', () => {
+  const snapshot=between('function saveActiveTabState() {','function switchTab(');
+  const history=between('const DOCUMENT_HISTORY_LIMIT=', '// ── Formatting helpers');
+  const dirty=between('function noteEditorEdit()', 'function markClean()');
+  const tab={id:1,content:'original',dirty:false};
+  const editor={value:'original',readOnly:false,selectionStart:8,selectionEnd:8,selectionDirection:'none',scrollTop:0,scrollLeft:0,setSelectionRange(){}};
+  const api=new Function('editor','tab',"let isDirty=false,currentMode='write',fileHandle=null;const document={getElementById:()=>({value:'note.md'})};function getActiveTab(){return tab}function rememberDocumentSplitPosition(){}function scheduleWorkspaceSave(){}function renderTabs(){}function updateStats(){}function updateCursor(){}function updateSelection(){}function renderPreview(){}"+history+dirty+snapshot+";return {saveActiveTabState,runDocumentHistory,isDirty:()=>isDirty};")(editor,tab);
+  editor.value='new draft';api.saveActiveTabState();
+  assert.equal(tab.content,'new draft');assert.equal(tab.savedText,'original');assert.equal(tab.dirty,true);assert.equal(api.isDirty(),true);
+  assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'original');assert.equal(tab.dirty,false);
+});
+test('web Save As refuses another tab file identity and serializes writes across documents', async () => {
+  const identity=between('async function findWebHandleOwner(', '// File writes');
+  const save=between('async function saveFile()', '// When opening a file');
+  const first={id:1,content:'draft',dirty:true},second={id:2,content:'other',dirty:false,handle:{key:'same'}};
+  const notices=[];let writes=0,resolvePicker;
+  const handle={key:'same',name:'other.md',async isSameEntry(other){return other.key===this.key},async createWritable(){writes++;return {write:async()=>{},close:async()=>{}}}};
+  const picker=()=>new Promise(resolve=>{resolvePicker=resolve});
+  const api=new Function('tabs','picker','notices','Blob',"let activeTabId=1,webSaveInProgress=false,fileHandle=null;const window={showSaveFilePicker:picker},editor={value:'draft'},document={getElementById:()=>({value:'draft.md'})};function getActiveTab(){return tabs.find(t=>t.id===activeTabId)}function workspaceNotice(s){notices.push(s)}function finishDocumentSave(){throw Error('must not save')}"+identity+save+";return {saveFile,active:id=>activeTabId=id};")([first,second],picker,notices,Blob);
+  const pending=api.saveFile();api.active(2);assert.equal(await api.saveFile(),false);
+  resolvePicker(handle);assert.equal(await pending,false);assert.equal(writes,0);assert.equal(first.dirty,true);assert.equal(second.content,'other');
+  assert.match(notices[1],/already open/);
+});
+test('entering Markdown split from write or preview sets the actual scroll owner and retires IME before hiding', () => {
+  const src=between('function setMode(mode)', "document.getElementById('mode-select').addEventListener");
+  const mode=between('function modeScrollPositions(', 'function makeDocumentScrollGuard(');
+  const calls=[],node={style:{},classList:{add(){},remove(){}},scrollHeight:1000,clientHeight:100,scrollTop:0};
+  const document={body:{classList:node.classList},getElementById:()=>node};
+  const api=new Function('document','preview','calls',"let currentMode='write',lastScrolledPane='preview',scrollSynced=true,activeTabId=1,documentScrollRevision=0;const documentSplitPositions=new Map([[1,{pct:.2,previewPct:.8}]]);function isLeafMobile(){return false}function rememberDocumentSplitPosition(){}function leaveDocumentComposition(){calls.push('ime')}function makeDocumentScrollGuard(){return ()=>true}function getActiveTab(){return {id:1}}function updateMobileModeButton(){}function renderDocumentSplits(){}function renderPreview(){}function applyScrollPct(){}function requestAnimationFrame(){}"+mode+src+";return {setMode,last:()=>lastScrolledPane};")(document,node,calls);
+  api.setMode('split');assert.equal(api.last(),'editor');api.setMode('preview');assert.deepEqual(calls,['ime']);api.setMode('split');assert.equal(api.last(),'preview');
 });
