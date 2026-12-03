@@ -223,6 +223,12 @@ fn validate_session_shape(session: Session) -> Result<Session, String> {
     if session.tabs.len() > 60 {
         return Err("Recovery session contains more than 60 tabs. Original drafts were not changed; use Save As to recover manually.".into());
     }
+    // A dirty tab or an unbound document requires a body, including a
+    // deliberately empty draft. Treat missing bodies as corrupt recovery
+    // rather than silently loading the disk version and discarding evidence.
+    if session.tabs.iter().any(|tab| (tab.dirty || tab.path.is_none()) && tab.draft.is_none()) {
+        return Err("Recovery session is missing a document body. The original session is preserved.".into());
+    }
     if session.tabs.iter().any(|tab|
         tab.draft.as_ref().is_some_and(|draft| draft.len() > MAX_DOCUMENT_BYTES)
     ) {
@@ -627,17 +633,14 @@ fn desktop_save_session(
     if state.session_restore_failed.load(Ordering::SeqCst) || !owns_session_lock(&state)? {
         return Err("Original recovery session must be preserved. Save drafts with Save As; repair the session separately.".into());
     }
-    if session.tabs.len() > 60 { return Err("Too many open tabs for session recovery.".into()); }
+    let session = validate_session_shape(session)?;
     {
         let allowed = state.authorized.lock().map_err(|_| "File registry unavailable.".to_string())?;
         for tab in &session.tabs {
             if let Some(path) = &tab.path {
                 if !allowed.contains_key(path) { return Err("Cannot persist an unauthorized file location.".into()); }
             }
-            if tab.draft.as_ref().is_some_and(|s| s.len() > 32 * 1024 * 1024) {
-                return Err("Recovery draft exceeds the 32 MB safety limit.".into());
-            }
-        }
+         }
     }
     let path = session_file(&app)?;
     let bytes = serde_json::to_vec(&session).map_err(|_| "Could not serialize session.".to_string())?;
@@ -906,6 +909,21 @@ mod tests {
         fs::remove_file(&path).unwrap();
         assert!(write_checked(&path, "new", Some((&revision, &revision))).is_err());
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn recovery_rejects_missing_bodies_but_accepts_deliberately_empty_drafts() {
+        let create = |path: Option<String>, dirty, draft: Option<String>| Session {
+            active_index: 0,
+            tabs: vec![SessionTab {
+                path, name: "draft.md".into(), label: String::new(),
+                browser_title: String::new(), dirty, draft, revision: None,
+            }],
+        };
+        assert!(validate_session_shape(create(Some("disk.md".into()), true, None)).is_err());
+        assert!(validate_session_shape(create(None, false, None)).is_err());
+        assert!(validate_session_shape(create(None, true, Some(String::new()))).is_ok());
+        assert!(validate_session_shape(create(Some("disk.md".into()), false, None)).is_ok());
     }
 
     #[test]
