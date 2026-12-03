@@ -2127,9 +2127,12 @@ function setMode(mode) {
   const scroll = document.getElementById('editor-scroll');
   const editorEl = document.getElementById('editor');
 
+  // Finalize IME before hiding the shared textarea.
+  if(mode==='preview'&&currentMode!=='preview'&&typeof leaveDocumentComposition==='function')leaveDocumentComposition();
   // Keep the editor and preview independent when scroll synchronization is off.
   rememberDocumentSplitPosition();
   const positions=modeScrollPositions(documentSplitPositions.get(activeTabId),currentMode,scrollSynced,lastScrolledPane);
+  if(currentMode!=='split')lastScrolledPane=currentMode==='preview'?'preview':'editor';
   currentMode = mode;
   const revision=++documentScrollRevision,tab=getActiveTab();
   const valid=makeDocumentScrollGuard(revision,tab,mode);
@@ -2331,6 +2334,32 @@ function updateCursor() {
 // ── Save / Open ───────────────────────────────────────────
 // File System Access API handle — persists for the session
 let fileHandle = null;
+let webSaveInProgress=false;
+
+// A native file handle is a file identity, not merely a JavaScript object.
+// Never allow independently editable tabs to write the same file silently.
+async function findWebHandleOwner(handle,excluded){
+  if(!handle)return null;
+  for(const tab of tabs.slice()){
+    if(tab===excluded||!tab.handle)continue;
+    const same=tab.handle===handle||
+      (typeof handle.isSameEntry==='function'&&await handle.isSameEntry(tab.handle));
+    if(same&&tabs.includes(tab)&&tab.handle)return tab;
+  }
+  return null;
+}
+async function webSaveTargetAvailable(handle,owner){
+  try{
+    if(await findWebHandleOwner(handle,owner)){
+      workspaceNotice('This file is already open in another document. Choose a different Save As destination.');
+      return false;
+    }
+    return tabs.includes(owner);
+  }catch(_){
+    workspaceNotice('Could not verify the file identity. Your draft was retained; retry saving.');
+    return false;
+  }
+}
 
 // File writes can await a picker. Complete the save for the ORIGINAL document,
 // not whichever tab happens to be active when the promise resolves.
@@ -2366,7 +2395,8 @@ async function saveFile() {
   const originatingTab=getActiveTab();
   if(!originatingTab||originatingTab.readonly)return false;
   // Do not race overlapping writes or file pickers for a single document.
-  if(originatingTab.webSavePending){workspaceNotice('This document is already being saved.');return false;}
+  if(webSaveInProgress||originatingTab.webSavePending){workspaceNotice('A document is already being saved.');return false;}
+  webSaveInProgress=true;
   originatingTab.webSavePending=true;
   try{
   const tabId = activeTabId;
@@ -2376,6 +2406,7 @@ async function saveFile() {
   const previousHandle = fileHandle;
 
   if (previousHandle) {
+    if(!await webSaveTargetAvailable(previousHandle,originatingTab))return false;
     try {
       const writable = await previousHandle.createWritable();
       await writable.write(blob);
@@ -2397,7 +2428,7 @@ async function saveFile() {
         suggestedName: filename,
         types: [{description:'Text files',accept:{'text/plain':['.txt','.md']}}]
       });
-      if(!tabs.includes(originatingTab))return false;
+      if(!await webSaveTargetAvailable(handle,originatingTab))return false;
       const writable = await handle.createWritable();
       await writable.write(blob);
       await writable.close();
@@ -2418,7 +2449,7 @@ async function saveFile() {
   setTimeout(() => URL.revokeObjectURL(objectUrl), 3000);
   finishDocumentSave(tabId, contents, null, filename, originatingTab);
   return true;
-  }finally{originatingTab.webSavePending=false;}
+  }finally{originatingTab.webSavePending=false;webSaveInProgress=false;}
 }
 
 // When opening a file, try to get a file handle so we can save back to it
@@ -2446,12 +2477,17 @@ function showWebDocument(name,text,handle){
 }
 async function openFileWithHandle() {
   if('showOpenFilePicker' in window){
+    if(webSaveInProgress){workspaceNotice('A document is being saved. Retry opening after it finishes.');return true;}
     try{
       const [handle]=await window.showOpenFilePicker({
         types:[{description:'Text files',accept:{'text/plain':['.txt','.md']}}]
       });
       // Finish all asynchronous reads before selecting or mutating a tab.
       const file=await handle.getFile(),text=await file.text();
+      if(webSaveInProgress){workspaceNotice('A document is being saved. Retry opening after it finishes.');return true;}
+      const existing=await findWebHandleOwner(handle,null);
+      if(existing){switchTab(existing.id);return true;}
+      if(webSaveInProgress){workspaceNotice('A document is being saved. Retry opening after it finishes.');return true;}
       showWebDocument(file.name,text,handle);
       return true;
     }catch(e){if(e.name==='AbortError')return true;return false;}
@@ -4286,6 +4322,13 @@ function saveActiveTabState() {
   const tab = getActiveTab();
   if (!tab) return;
   rememberDocumentSplitPosition();
+  // A snapshot can occur after a platform text mutation but before its input
+  // notification (IME, native history, autofill). Reconcile before replacing
+  // the previous text or the edit baseline and dirty state can be lost.
+  if(!editor.readOnly&&editor.value!==tab.content){
+    recordDocumentEdit();
+    isDirty=documentTextIsDirty(tab,editor.value);
+  }
   tab.content = editor.value;
   tab.name    = document.getElementById('filename-input').value || 'untitled.txt';
   tab.handle  = fileHandle;
