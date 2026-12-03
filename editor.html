@@ -2850,6 +2850,9 @@ document.getElementById('settings-ui-font-select').addEventListener('change', e 
 const DOCUMENT_HISTORY_LIMIT=128,DOCUMENT_HISTORY_CHARS=1024*1024;
 const documentEditHistories=new WeakMap();
 let documentComposition=null;
+// Keep a weak owner marker after blur/compositionend. Some WebViews deliver
+// a final insertFromComposition after compositionend and after a tab switch.
+let retiredDocumentComposition=null;
 function rememberSavedDocumentText(tab,text){if(tab)tab.savedText=text;}
 function documentTextIsDirty(tab,text){return typeof tab.savedText!=='string'||tab.savedText!==text;}
 function historySelection(node){
@@ -2936,6 +2939,7 @@ function startDocumentComposition(){
   const owner=getActiveTab();if(!owner||editor.readOnly)return;
   // Finalize any prior local composition before establishing a new baseline.
   finishDocumentComposition();documentComposition=null;
+  retiredDocumentComposition=null;
   prepareDocumentEdit();documentComposition={owner,committed:false};
 }
 function finishDocumentComposition(){
@@ -2946,14 +2950,21 @@ function finishDocumentComposition(){
 }
 function endDocumentComposition(){finishDocumentComposition();documentComposition=null;}
 function leaveDocumentComposition(){
-  if(documentComposition?.owner!==getActiveTab())return;
-  // Most platforms synchronously commit on blur. If a composition-end event
-  // is late, retain its owner so composing input cannot modify the next tab.
+  const session=documentComposition;
+  if(!session||session.owner!==getActiveTab())return;
+  // Establish the marker before blur: compositionend can fire synchronously.
+  // A weak reference avoids retaining a closed document's content indefinitely.
+  retiredDocumentComposition=new WeakSet([session.owner]);
   editor.blur?.();finishDocumentComposition();
+  if(documentComposition===session)documentComposition=null;
 }
 function staleCompositionInput(event){
-  return Boolean(documentComposition&&documentComposition.owner!==getActiveTab()&&
-    (event.isComposing||event.inputType==='insertCompositionText'||event.inputType==='deleteCompositionText'||event.inputType==='insertFromComposition'));
+  const compositionInput=event.isComposing||event.inputType==='insertCompositionText'||
+    event.inputType==='deleteCompositionText'||event.inputType==='insertFromComposition';
+  if(!compositionInput)return false;
+  const tab=getActiveTab();
+  return Boolean((documentComposition&&documentComposition.owner!==tab)||
+    (retiredDocumentComposition&&!retiredDocumentComposition.has(tab)));
 }
 function runDocumentHistory(redo){
   const tab=getActiveTab();if(!tab)return false;
@@ -3735,22 +3746,23 @@ function restoreActiveDocumentPosition(position){
   restoreDocumentSplitPosition(editor,position);
   writeDocumentScroll(documentSplitScroll,documentSplitsVisible()?0:(position?.outerScroll||0));
   lastScrolledPane=position?.lastScrolledPane==='preview'?'preview':'editor';
-  if(position&&typeof position.pct==='number'&&position.split!==documentSplitsVisible()){
+  const synced=currentMode==='split'&&typeof scrollSynced!=='undefined'&&scrollSynced;
+  const positions=modeScrollPositions(position,'split',synced,lastScrolledPane);
+  if(currentMode!=='preview'&&(synced||(position&&typeof position.pct==='number'&&
+      (position.split!==documentSplitsVisible()||(position.editorMode&&position.editorMode!==currentMode))))){
     const target=documentSplitsVisible()?editor:(editor.scrollHeight>editor.clientHeight?editor:documentSplitScroll);
-    applyScrollPct(target,position.pct);
+    applyScrollPct(target,positions.editorPct);
   }
   if(currentMode!=='write'&&typeof preview!=='undefined'){
-    const pct=currentMode==='split'&&typeof scrollSynced!=='undefined'&&scrollSynced
-      ? (position?.pct??position?.previewPct??0) : (position?.previewPct??position?.pct??0);
     // Reset even if the new document is too short to scroll.
-    writeDocumentScroll(preview,0);applyScrollPct(preview,pct);
+    writeDocumentScroll(preview,0);applyScrollPct(preview,positions.previewPct);
   }
 }
 function rememberDocumentSplitPosition(){
   if(!getActiveTab())return;
   const previous=documentSplitPositions.get(activeTabId)||{};
   const position=currentMode==='preview'?{...previous}:{...previous,...captureDocumentSplitPosition(editor),
-    outerScroll:documentSplitScroll.scrollTop||0,split:documentSplitRenderedVisible,pct:getScrollPct(editor,documentSplitScroll)};
+    outerScroll:documentSplitScroll.scrollTop||0,split:documentSplitRenderedVisible,editorMode:currentMode,pct:getScrollPct(editor,documentSplitScroll)};
   if(currentMode!=='write'&&typeof preview!=='undefined'){
     const max=preview.scrollHeight-preview.clientHeight;
     position.previewPct=max>0?preview.scrollTop/max:0;
@@ -3863,9 +3875,9 @@ function updateDocumentSplitHeader(header,tab,dirty){
 }
 function captureDocumentSplitMirrorPosition(node){
   const position=captureDocumentSplitPosition(node);
-  position.split=true;
+  position.split=true;position.editorMode='write';
   const max=node.scrollHeight-node.clientHeight;
-  if(max>0)position.pct=node.scrollTop/max;
+  if(Number.isFinite(max))position.pct=max>0?node.scrollTop/max:0;
   return position;
 }
 function restoreDocumentSplitMirrorPosition(node,position){
