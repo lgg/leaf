@@ -136,26 +136,28 @@
 
   function showDocument(doc) {
     if (!doc || !doc.path) return;
+    if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
     saveActiveTabState();
     const existing = tabs.find(tab => tab.nativePath === doc.path);
     if (existing) {
       // Switch FIRST: switchTab snapshots the previously active editor.
       // Refreshing before switching would overwrite the freshly read content.
       switchTab(existing.id);
+      rememberDocumentSplitPosition();
+      const position=documentSplitPositions.get(existing.id);
       if (refreshCleanTabFromDisk(existing, doc)) {
-        if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
         documentScrollRevision++;
-        const position=captureDocumentSplitPosition(editor);
         editor.value = existing.content;
         resetDocumentEditHistory(existing);
         rememberSavedDocumentText(existing,editor.value);
-        restoreDocumentSplitPosition(editor,position);
         document.getElementById('filename-input').value = existing.name;
         isDirty = false;
         lastSavedContent = existing.content;
         updateStats();
         if (currentMode !== 'write') renderPreview();
         renderTabs();
+        restoreActiveDocumentPosition(position);
+        updateCursor();updateSelection();
         scheduleSession();
         workspaceNotice('Updated this clean tab from the current file on disk.');
       } else if (existing.dirty && existing.nativeRev !== doc.revision) {
@@ -168,7 +170,6 @@
       newTab();
       tab = current();
     }
-    if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
     tab.name = doc.name;
     tab.content = doc.content;
     tab.nativePath = doc.path;
@@ -181,8 +182,6 @@
     if(typeof resetDocumentEditHistory==='function')resetDocumentEditHistory(tab);
     if(typeof rememberSavedDocumentText==='function')rememberSavedDocumentText(tab,editor.value);
     documentSplitPositions.delete(tab.id);
-    restoreDocumentSplitPosition(editor,null);
-    documentSplitScroll.scrollTop=0;
     document.getElementById('filename-input').value = doc.name;
     fileHandle = null;
     isDirty = false;
@@ -194,6 +193,7 @@
     renderTabs();
     scheduleWorkspaceSave();
     if(currentMode!=='preview')editor.focus();
+    restoreActiveDocumentPosition(null);
     updateCursor();updateSelection();
   }
 
