@@ -1844,6 +1844,7 @@ Builds can download normal Cargo dependency crates during compilation; the workf
 ## Editor features shared across browser, PWA and desktop
 
 - Focused Markdown writing and preview; configurable themes, black mode, fonts and exact positive-integer pixel sizes (from 1px upward), with a separate visually clamped slider from 6–128px.
+- **Document undo/redo:** Ctrl+Z (Cmd+Z on macOS), Ctrl+Y or Ctrl/Cmd+Shift+Z use independent, session-only document histories, including split views. Each history retains up to 128 edits and 1 Mi UTF-16 code units of changed text; exceptionally large edits reset that history.
 - **Native system fonts:** Installed and portable desktop builds on Windows, Linux and macOS list the font families available from the operating system in both Appearance → Interface typography and Editor → Editor typography. Use \`refresh system fonts\` after installing fonts. Browser/PWA retains the built-in choices; system font names stay local, and saved choices survive restarts (with a fallback if a font is removed).
 - Styled Choose File button without the native file-picker input showing in the toolbar.
 - Independent persistent focus-mode setting for auto-hiding the whole top bar, with top-edge hover reveal.
@@ -2452,6 +2453,7 @@ function showWebDocument(name,text,handle){
   if(typeof documentScrollRevision!=='undefined')documentScrollRevision++;
   tab.name=name;tab.content=text;tab.handle=handle;tab.dirty=false;tab.readonly=false;tab.webOpened=true;
   editor.value=text;editor.readOnly=false;
+  if(typeof resetDocumentEditHistory==='function')resetDocumentEditHistory(tab);
   documentSplitPositions.delete(tab.id);
   restoreDocumentSplitPosition(editor,null);
   document.getElementById('filename-input').value=name;
@@ -2682,9 +2684,11 @@ document.getElementById('theme-select').addEventListener('change', function() {
   if (val === 'black' && document.documentElement.dataset.lastTheme !== 'black') {
     const mono = "'iAWriterMonoS', monospace";
     const select = document.getElementById('settings-font-select');
-    select.value = mono;
-    document.documentElement.style.setProperty('--editor-font', mono);
-    document.documentElement.style.setProperty('--editor-weight', '700');
+    if(!nativeFontFamily(select.value)){
+      select.value = mono;
+      document.documentElement.style.setProperty('--editor-font', mono);
+      document.documentElement.style.setProperty('--editor-weight', '700');
+    }
   }
   document.documentElement.dataset.lastTheme = val;
   if (val !== 'terminal') document.body.classList.remove('amber-crt');
@@ -2874,16 +2878,130 @@ document.getElementById('settings-ui-font-select').addEventListener('change', e 
   saveSettings();
 });
 
+// ── Document-owned undo/redo ────────────────────────────
+// A shared textarea displays different documents. The WebView's undo stack
+// must never replay an edit belonging to a different document.
+const DOCUMENT_HISTORY_LIMIT=128,DOCUMENT_HISTORY_CHARS=1024*1024;
+const documentEditHistories=new WeakMap();
+function historySelection(node){
+  return {start:node.selectionStart,end:node.selectionEnd,direction:node.selectionDirection||'none',
+    scroll:node.scrollTop||0,left:node.scrollLeft||0};
+}
+function makeDocumentEditHistory(text,position){
+  return {text,position,undo:[],redo:[],cost:0};
+}
+function documentEditDelta(before,after,beforePosition,afterPosition){
+  if(before===after)return null;
+  let start=0,end=0,limit=Math.min(before.length,after.length);
+  const hint=Math.min(limit,Math.max(0,beforePosition?.start||0));
+  if(hint&&before.startsWith(after.slice(0,hint)))start=hint;
+  while(start<limit&&before.charCodeAt(start)===after.charCodeAt(start))start++;
+  limit-=start;
+  const tail=Math.min(limit,Math.max(0,before.length-(beforePosition?.end??before.length)));
+  if(tail&&after.endsWith(before.slice(before.length-tail)))end=tail;
+  while(end<limit&&before.charCodeAt(before.length-1-end)===after.charCodeAt(after.length-1-end))end++;
+  const removedLength=before.length-start-end,insertedLength=after.length-start-end;
+  if(removedLength+insertedLength>DOCUMENT_HISTORY_CHARS)return {oversized:true};
+  // Copy the changed fragments, not views backed by the entire document.
+  const copy=value=>Array.from(value).join('');
+  return {start,removed:copy(before.slice(start,before.length-end)),inserted:copy(after.slice(start,after.length-end)),
+    before:beforePosition,after:afterPosition};
+}
+function documentEditCost(edit){return edit.removed.length+edit.inserted.length;}
+function pushDocumentEdit(history,text,position){
+  const edit=documentEditDelta(history.text,text,history.position,position);
+  history.text=text;history.position=position;
+  if(!edit)return false;
+  history.cost-=history.redo.reduce((sum,item)=>sum+documentEditCost(item),0);
+  history.redo=[];
+  if(edit.oversized){
+    // Crossing this boundary must not leave older incompatible edits usable.
+    history.undo=[];history.cost=0;return true;
+  }
+  const cost=documentEditCost(edit);
+  history.undo.push(edit);history.cost+=cost;
+  while(history.undo.length>DOCUMENT_HISTORY_LIMIT||history.cost>DOCUMENT_HISTORY_CHARS)
+    history.cost-=documentEditCost(history.undo.shift());
+  return true;
+}
+function stepDocumentEdit(history,redo){
+  const from=redo?history.redo:history.undo,to=redo?history.undo:history.redo;
+  const edit=from[from.length-1];if(!edit)return false;
+  const expected=redo?edit.removed:edit.inserted,replacement=redo?edit.inserted:edit.removed;
+  if(edit.start<0||edit.start+expected.length>history.text.length||history.text.slice(edit.start,edit.start+expected.length)!==expected){
+    history.undo=[];history.redo=[];history.cost=0;return false;
+  }
+  from.pop();to.push(edit);
+  history.text=history.text.slice(0,edit.start)+replacement+history.text.slice(edit.start+expected.length);
+  history.position=redo?edit.after:edit.before;
+  return true;
+}
+function resetDocumentEditHistory(tab){
+  if(tab)documentEditHistories.delete(tab);
+}
+function prepareDocumentEdit(){
+  const tab=getActiveTab();if(!tab||editor.readOnly)return null;
+  const position=historySelection(editor);
+  let history=documentEditHistories.get(tab);
+  if(!history||history.text!==editor.value){
+    history=makeDocumentEditHistory(editor.value,position);documentEditHistories.set(tab,history);
+  }else history.position=position;
+  return history;
+}
+function recordDocumentEdit(){
+  const tab=getActiveTab();if(!tab||editor.readOnly)return;
+  let history=documentEditHistories.get(tab);
+  if(!history){
+    const previous=typeof tab.content==='string'?tab.content:'';
+    const position={start:0,end:0,direction:'none',scroll:0,left:0};
+    history=makeDocumentEditHistory(previous,position);documentEditHistories.set(tab,history);
+  }
+  pushDocumentEdit(history,editor.value,historySelection(editor));
+}
+function runDocumentHistory(redo){
+  const tab=getActiveTab();if(!tab)return false;
+  if(editor.readOnly){if(editor.value!==tab.content)editor.value=tab.content;return false;}
+  let history=documentEditHistories.get(tab);
+  if(!history){
+    // Non-cancellable platform history events may have already changed the
+    // textarea. Recover only the active tab's body, never another tab's text.
+    history=makeDocumentEditHistory(tab.content,historySelection(editor));
+    documentEditHistories.set(tab,history);
+  }
+  const changed=stepDocumentEdit(history,redo);
+  if(editor.value!==history.text)editor.value=history.text;
+  if(!changed)return false;
+  const position=history.position;
+  if(position){
+    editor.setSelectionRange(position.start,position.end,position.direction);
+    editor.scrollTop=position.scroll;editor.scrollLeft=position.left;
+  }
+  noteEditorEdit();updateStats();updateCursor();updateSelection();
+  if(currentMode!=='write')renderPreview();
+  return true;
+}
+function documentHistoryShortcut(event){
+  if(event.isComposing||event.keyCode===229||event.altKey||!(event.ctrlKey||event.metaKey))return null;
+  const key=event.key.toLowerCase();
+  if(key==='z')return event.shiftKey?'redo':'undo';
+  if(key==='y'&&!event.shiftKey)return 'redo';
+  return null;
+}
+function documentHistoryInput(event){
+  return event.inputType==='historyUndo'?'undo':event.inputType==='historyRedo'?'redo':null;
+}
+
 // ── Formatting helpers ────────────────────────────────────
 function wrapSelection(before, after) {
   if(editor.readOnly)return;
+  prepareDocumentEdit();
   const start = editor.selectionStart;
   const end   = editor.selectionEnd;
   const sel   = editor.value.substring(start, end);
   editor.setRangeText(before + sel + after, start, end, 'select');
-  noteEditorEdit();
   editor.focus();
   if (!sel) editor.selectionStart = editor.selectionEnd = start + before.length;
+  noteEditorEdit();
   updateStats();
   if (currentMode!=='write') renderPreview();
 }
@@ -2894,7 +3012,17 @@ function wrapSelection(before, after) {
 // ── Cursor bottom padding ────────────────────────────────
 
 
+editor.addEventListener('beforeinput',event=>{
+  const action=documentHistoryInput(event);
+  if(action){
+    if(event.cancelable){event.preventDefault();runDocumentHistory(action==='redo');}
+    return;
+  }
+  prepareDocumentEdit();
+});
 editor.addEventListener('input', e => {
+  const action=documentHistoryInput(e);
+  if(action){e.stopImmediatePropagation();runDocumentHistory(action==='redo');return;}
   // Smart quotes — runs on input event to play nicely with IME and autocorrect
   if (smartPunctEnabled && !e.isComposing && !editor.readOnly) {
     const ch = e.data;
@@ -2931,7 +3059,10 @@ document.addEventListener('selectionchange', () => {
 });
 
 editor.addEventListener('keydown', e => {
+  const historyAction=documentHistoryShortcut(e);
+  if(historyAction){e.preventDefault();runDocumentHistory(historyAction==='redo');return;}
   if(e.isComposing||e.keyCode===229||editor.readOnly)return;
+  prepareDocumentEdit();
   if ((e.ctrlKey||e.metaKey) && e.key==='s') { e.preventDefault(); saveFile(); }
   if ((e.ctrlKey||e.metaKey) && e.key==='b') { e.preventDefault(); wrapSelection('**','**'); }
   if ((e.ctrlKey||e.metaKey) && e.key==='i') { e.preventDefault(); wrapSelection('*','*'); }
@@ -2969,10 +3100,10 @@ editor.addEventListener('keydown', e => {
     const sel   = editor.value.substring(pos, end);
     const replacement = sel ? `[${sel}](url)` : `[](url)`;
     editor.setRangeText(replacement, pos, end, 'end');
-  noteEditorEdit();
     // Place cursor inside the url() part
     const urlStart = pos + replacement.indexOf('(url)') + 1;
     editor.setSelectionRange(urlStart, urlStart + 3);
+    noteEditorEdit();
     updateStats();
     if (currentMode !== 'write') renderPreview();
     return;
@@ -3711,21 +3842,24 @@ function activateDocumentSplitMirror(id,node){
   documentSplitPositions.set(id,captureDocumentSplitMirrorPosition(node));switchTab(id);
 }
 function makeDocumentSplitMirror(id){
+  const owner=tabs.find(tab=>tab.id===id);
+  const activate=()=>{if(owner&&node.isConnected&&tabs.includes(owner))activateDocumentSplitMirror(id,node);};
   const pane=document.createElement('section');pane.className='document-split-pane';pane.dataset.documentSplitTarget=String(id);
   const header=makeDocumentSplitHeader(),node=document.createElement('textarea');node.className='document-split-text';
   // Keep the canonical editor as the sole owner of editing, native IPC and save listeners.
   // Activating a visible document transfers its selection and scrolling before editing.
   node.readOnly=true;node.spellcheck=false;
   let pointerSelecting=false;
-  node.addEventListener('pointerdown',event=>{pointerSelecting=event.button===0;});
+  node.addEventListener('pointerdown',event=>{pointerSelecting=true;});
   node.addEventListener('pointerleave',event=>{if(!event.buttons)pointerSelecting=false;});
   node.addEventListener('pointercancel',()=>{pointerSelecting=false;});
   node.addEventListener('blur',()=>{pointerSelecting=false;});
-  node.addEventListener('focus',()=>{if(!pointerSelecting)activateDocumentSplitMirror(id,node);});
-  node.addEventListener('click',()=>{pointerSelecting=false;activateDocumentSplitMirror(id,node);});
-  node.addEventListener('keydown',event=>{if(event.key!=='Tab'&&event.key!=='Escape'){pointerSelecting=false;activateDocumentSplitMirror(id,node);}});
-  node.addEventListener('pointerup',()=>{if(pointerSelecting){pointerSelecting=false;activateDocumentSplitMirror(id,node);}});
-  node.addEventListener('scroll',()=>{if(id!==activeTabId&&node.isConnected)documentSplitPositions.set(id,captureDocumentSplitMirrorPosition(node));},{passive:true});
+  node.addEventListener('focus',()=>{if(!pointerSelecting)activate();});
+  node.addEventListener('click',()=>{pointerSelecting=false;activate();});
+  node.addEventListener('keydown',event=>{if(event.key!=='Tab'&&event.key!=='Escape'){pointerSelecting=false;activate();}});
+  node.addEventListener('pointerup',event=>{if(pointerSelecting){pointerSelecting=false;if(event.button===0)activate();}});
+  node.addEventListener('contextmenu',()=>{pointerSelecting=false;});
+  node.addEventListener('scroll',()=>{if(id!==activeTabId&&node.isConnected&&tabs.includes(owner))documentSplitPositions.set(id,captureDocumentSplitMirrorPosition(node));},{passive:true});
   pane.append(header,node);return {pane,header,node};
 }
 function renderDocumentSplits(){
@@ -3736,6 +3870,10 @@ function renderDocumentSplits(){
   const layoutChanged=documentSplitRenderedActive===activeTabId&&documentSplitRenderedVisible!==visible&&currentMode==='write';
   const layoutPct=layoutChanged?getScrollPct(editor,documentSplitScroll):null;
   documentSplitRenderedVisible=visible;documentSplitRenderedActive=activeTabId;
+  for(const [id,mirror] of documentSplitMirrors){
+    if(id!==activeTabId&&(!visible||!documentSplitIds.includes(id))&&tabs.some(t=>t.id===id))
+      documentSplitPositions.set(id,captureDocumentSplitMirrorPosition(mirror.node));
+  }
   if(!splitLayoutAvailable()){closeDocumentSplitMenu();}
   if(documentSplitDrag&&(!splitLayoutAvailable()||currentMode!=='write'||!tabs.some(t=>t.id===documentSplitDrag.id)))stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);
   documentSplitMain.classList.toggle('document-splits',visible);
@@ -3749,7 +3887,6 @@ function renderDocumentSplits(){
   if(visible&&getActiveTab())updateDocumentSplitHeader(documentSplitHeader,getActiveTab(),isDirty);
   for(const [id,mirror] of documentSplitMirrors){
     if(!visible||id===activeTabId||!documentSplitIds.includes(id)){
-      if(id!==activeTabId&&tabs.some(t=>t.id===id))documentSplitPositions.set(id,captureDocumentSplitMirrorPosition(mirror.node));
       mirror.pane.remove();documentSplitMirrors.delete(id);
     }
   }
@@ -4038,11 +4175,7 @@ function openReadmeTab() {
   const tab = { id: nextTabId++, name: 'README.md', content: README_CONTENT, handle: null, dirty: false, readonly: true };
   tabs.push(tab);
   switchTab(tab.id);
-  requestAnimationFrame(() => {
-    editor.scrollTop = 0;
-    editor.setSelectionRange(0, 0);
-    document.getElementById('editor-scroll').scrollTop = 0;
-  });
+  // switchTab already restores the new tab's default cursor and scroll.
 }
 
 async function closeTab(id) {
@@ -4325,6 +4458,8 @@ function markDirty() {
 }
 
 function noteEditorEdit() {
+  if(editor.readOnly)return;
+  recordDocumentEdit();
   markDirty();
   const tab = getActiveTab();
   if (tab && !tab.dirty) {
@@ -4357,7 +4492,9 @@ function restoreAutosave() {
       const restore = confirm('An autosaved draft of "' + (data.filename || 'untitled') + '" was found from ' + dt + '.\n\nRestore it?');
       if (restore) {
         editor.value = data.content;
+        const tab=getActiveTab();if(tab){resetDocumentEditHistory(tab);tab.content=data.content;}
         document.getElementById('filename-input').value = data.filename || 'untitled.txt';
+        markDirty();
         const seedWords = data.content.trim() === '' ? 0 : data.content.trim().split(/\s+/).length;
         seedMilestones(seedWords);
         updateStats();
@@ -4574,8 +4711,11 @@ document.getElementById('chk-welcome').addEventListener('change', saveSettings);
         // Erase the 'ba' typed during the sequence
         const ed = document.getElementById('editor');
         const pos = ed.selectionEnd;
-        ed.value = ed.value.substring(0, pos - 2) + ed.value.substring(pos);
-        ed.selectionStart = ed.selectionEnd = pos - 2;
+        if(ed.readOnly||pos<2||ed.value.slice(pos-2,pos).toLowerCase()!=='ba')return;
+        prepareDocumentEdit();
+        ed.setRangeText('',pos-2,pos,'end');
+        noteEditorEdit();updateStats();updateCursor();updateSelection();
+        if(currentMode!=='write')renderPreview();
         // Toggle amber
         if (body.classList.contains('amber-crt')) {
           body.classList.remove('amber-crt');

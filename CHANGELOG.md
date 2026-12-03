@@ -1,5 +1,11 @@
 # Leaf — fork changelog
 
+## Unreleased — split and native typography audit
+
+- Isolate bounded undo/redo histories per document, including keyboard shortcuts and platform history events; reset history on explicit disk reload. Prevent stale mirror events from targeting recovered tabs with reused IDs.
+- Preserve an explicitly selected system font when switching to the black theme. Remove delayed README cursor restoration that could affect a subsequent document.
+- Capture inactive view scroll positions before the layout changes; block startup edits until native session recovery settles, and defer OS drop handling until then. Include programmatic Markdown edits and the CRT Easter egg in document history.
+
 ## v1.13.2-lgg.1 — 2026-12-03 (View transitions and document safety)
 
 - Cancel stale scroll restoration when tabs or modes change; preserve relative scroll when expanding or collapsing the same document's split layout.

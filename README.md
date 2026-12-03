@@ -86,6 +86,7 @@ Builds can download normal Cargo dependency crates during compilation; the workf
 ## Editor features shared across browser, PWA and desktop
 
 - Focused Markdown writing and preview; configurable themes, black mode, fonts and exact positive-integer pixel sizes (from 1px upward), with a separate visually clamped slider from 6–128px.
+- **Document undo/redo:** Ctrl+Z (Cmd+Z on macOS), Ctrl+Y or Ctrl/Cmd+Shift+Z use independent, session-only document histories, including split views. Each history retains up to 128 edits and 1 Mi UTF-16 code units of changed text; exceptionally large edits reset that history.
 - **Native system fonts:** Installed and portable desktop builds on Windows, Linux and macOS list the font families available from the operating system in both Appearance → Interface typography and Editor → Editor typography. Use `refresh system fonts` after installing fonts. Browser/PWA retains the built-in choices; system font names stay local, and saved choices survive restarts (with a fallback if a font is removed).
 - Styled Choose File button without the native file-picker input showing in the toolbar.
 - Independent persistent focus-mode setting for auto-hiding the whole top bar, with top-edge hover reveal.

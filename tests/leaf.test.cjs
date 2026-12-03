@@ -1457,3 +1457,69 @@ test('inactive document scroll transfers between single and split layouts by pro
   assert.equal(position.start,4);
   assert.equal(position.end,7);
 });
+
+test('document undo patches round-trip replacements, deletions and Unicode with bounded history', () => {
+  const source=between('const DOCUMENT_HISTORY_LIMIT=', 'function resetDocumentEditHistory(');
+  const api=new Function(source+';return {makeDocumentEditHistory,pushDocumentEdit,stepDocumentEdit};')();
+  const pos=(start,end=start)=>({start,end,direction:'none',scroll:0,left:0});
+  for(const a of ['','hello','aaaa','a😀b','αβγ','one\ntwo'])
+    for(const b of ['','hello!','aa','x😀','日本語','one\nthree'])
+      for(const hint of [0,1,a.length]){
+        const history=api.makeDocumentEditHistory(a,pos(hint));
+        const changed=api.pushDocumentEdit(history,b,pos(b.length));
+        assert.equal(changed,a!==b);
+        assert.equal(history.text,b);
+        if(changed){
+          assert.equal(api.stepDocumentEdit(history,false),true);assert.equal(history.text,a);
+          assert.equal(api.stepDocumentEdit(history,true),true);assert.equal(history.text,b);
+        }
+      }
+  const h=api.makeDocumentEditHistory('',pos(0));
+  for(let i=0;i<200;i++)api.pushDocumentEdit(h,'x'.repeat(i+1),pos(i+1));
+  assert.equal(h.undo.length,128);
+  assert.equal(api.stepDocumentEdit(h,false),true);
+  api.pushDocumentEdit(h,h.text+'new',pos(0));
+  assert.equal(h.redo.length,0);
+  api.pushDocumentEdit(h,'z'.repeat(1024*1024+1),pos(0));
+  assert.equal(h.undo.length,0);assert.equal(h.cost,0);
+});
+test('undo and redo belong to document objects even when IDs or text are identical', () => {
+  const source=between('const DOCUMENT_HISTORY_LIMIT=', '// ── Formatting helpers');
+  const first={id:1,content:'same'},second={id:2,content:'same'},replacement={id:1,content:'recovered'};
+  const editor={value:'same',readOnly:false,selectionStart:4,selectionEnd:4,selectionDirection:'none',scrollTop:0,scrollLeft:0,
+    setSelectionRange(start,end,direction){this.selectionStart=start;this.selectionEnd=end;this.selectionDirection=direction;}};
+  const api=new Function('editor','first',
+    "let active=first,currentMode='write';function getActiveTab(){return active}"+
+    "function noteEditorEdit(){recordDocumentEdit()}function updateStats(){}function updateCursor(){}function updateSelection(){}function renderPreview(){}"+
+    source+";return {prepareDocumentEdit,recordDocumentEdit,runDocumentHistory,resetDocumentEditHistory,"+
+    "switchTo:tab=>{active.content=editor.value;active=tab;editor.value=tab.content;},documentHistoryShortcut};")(editor,first);
+  api.prepareDocumentEdit();editor.value='first edit';api.recordDocumentEdit();
+  api.switchTo(second);api.prepareDocumentEdit();editor.value='second edit';api.recordDocumentEdit();
+  api.switchTo(first);assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'same');
+  api.switchTo(second);assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'same');
+  assert.equal(api.runDocumentHistory(true),true);assert.equal(editor.value,'second edit');
+  api.switchTo(first);assert.equal(api.runDocumentHistory(true),true);assert.equal(editor.value,'first edit');
+  api.switchTo(replacement);editor.value='foreign native undo';
+  assert.equal(api.runDocumentHistory(false),false);assert.equal(editor.value,'recovered');
+  api.resetDocumentEditHistory(replacement);
+  api.prepareDocumentEdit();editor.value='fresh';api.recordDocumentEdit();
+  editor.readOnly=true;assert.equal(api.runDocumentHistory(false),false);assert.equal(editor.value,'recovered');
+  assert.equal(api.documentHistoryShortcut({key:'Z',metaKey:true,shiftKey:true}),'redo');
+  assert.equal(api.documentHistoryShortcut({key:'z',ctrlKey:true,isComposing:true}),null);
+});
+
+test('history keyboard and native beforeinput events use the active document only', () => {
+  const handlers=between("editor.addEventListener('beforeinput',event=>{", "let justPasted = false;");
+  const callbacks={};const actions=[];
+  const editor={addEventListener:(type,fn)=>{callbacks[type]=fn}};
+  new Function('editor','documentHistoryInput','runDocumentHistory','prepareDocumentEdit',handlers)(
+    editor,e=>e.inputType==='historyUndo'?'undo':e.inputType==='historyRedo'?'redo':null,
+    redo=>actions.push(redo?'redo':'undo'),()=>actions.push('prepare'));
+  let prevented=0,stopped=0;
+  callbacks.beforeinput({inputType:'historyUndo',cancelable:true,preventDefault(){prevented++}});
+  callbacks.beforeinput({inputType:'historyRedo',cancelable:false});
+  callbacks.input({inputType:'historyRedo',stopImmediatePropagation(){stopped++}});
+  callbacks.beforeinput({inputType:'insertText'});
+  assert.deepEqual(actions,['undo','redo','prepare']);
+  assert.equal(prevented,1);assert.equal(stopped,1);
+});

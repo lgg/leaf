@@ -838,3 +838,14 @@ test('native file opening preserves named or whitespace-only drafts and uses ori
   }
   assert.ok(source.includes('finishDocumentSave(tabId, contents, null, doc.name, tab)'));
 });
+
+test('desktop startup blocks editing until the recovery session settles and queues native drops', () => {
+  const source=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=source.indexOf('  async function restore()');
+  const end=source.indexOf('\n  window.leafDesktop',start);
+  assert.ok(start>=0&&end>start);
+  assert.ok(source.slice(start,end).includes("body.inert=true;"));
+  assert.ok(source.slice(start,end).includes("body.inert=false;body.removeAttribute('aria-busy');"));
+  assert.ok(source.includes('startupRestore=restore();'));
+  assert.ok(source.includes('if(startupRestore)await startupRestore;'));
+});

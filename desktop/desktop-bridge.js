@@ -5,6 +5,7 @@
   if (!tauri || !tauri.core || typeof tauri.core.invoke !== 'function') return;
   const invoke = tauri.core.invoke;
   let restoring = true;
+  let startupRestore = null;
   let sessionTimer = null;
   let sessionFirstEditAt = 0;
   let pendingSession = Promise.resolve();
@@ -145,6 +146,7 @@
         documentScrollRevision++;
         const position=captureDocumentSplitPosition(editor);
         editor.value = existing.content;
+        resetDocumentEditHistory(existing);
         restoreDocumentSplitPosition(editor,position);
         document.getElementById('filename-input').value = existing.name;
         isDirty = false;
@@ -173,6 +175,7 @@
     tab.handle = null;
     if(typeof documentScrollRevision!=='undefined')documentScrollRevision++;
     editor.value = doc.content;
+    if(typeof resetDocumentEditHistory==='function')resetDocumentEditHistory(tab);
     documentSplitPositions.delete(tab.id);
     restoreDocumentSplitPosition(editor,null);
     documentSplitScroll.scrollTop=0;
@@ -332,6 +335,9 @@
   }
 
   async function restore() {
+    const body=document.body;
+    body.inert=true;
+    body.setAttribute('aria-busy','true');
     try {
       const data = await invoke('desktop_restore');
       if (!(data.tabs && data.tabs.length) && !(data.launchFiles || []).length &&
@@ -413,6 +419,7 @@
       workspaceNotice('Native recovery cannot be read. The original recovery file has not been overwritten. Save As any new drafts before closing. ' + safeError(error));
     } finally {
       restoring = false;
+      body.inert=false;body.removeAttribute('aria-busy');
       if (!sessionRecoveryBlocked) scheduleSession();
     }
   }
@@ -428,6 +435,7 @@
     if (key === 'o' || (key === 's' && event.shiftKey)) {
       event.preventDefault();
       event.stopImmediatePropagation();
+      if(restoring)return;
       if (key === 'o') open();
       else queuedSave(true);
     }
@@ -629,6 +637,7 @@
   if (tauri.webview && tauri.webview.getCurrentWebview) {
     tauri.webview.getCurrentWebview().onDragDropEvent(async event => {
       if (event.payload.type !== 'drop') return;
+      if(startupRestore)await startupRestore;
       for (const path of event.payload.paths || []) {
         if (!/\.(md|txt)$/i.test(path)) continue;
         try {
@@ -642,5 +651,5 @@
   }
 
   initializeSystemFonts();
-  restore();
+  startupRestore=restore();
 })();
