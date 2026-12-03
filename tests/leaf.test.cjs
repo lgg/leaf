@@ -1269,10 +1269,14 @@ test('split controller activates the real editor, preserves drafts and cursor, a
   assert.equal(editor.scrollTop,17);
   assert.equal(documents[3].content,'unsaved fourth');
   assert.equal(documents[3].dirty,true);
+  const fourth=harness.state().mirrors.get(4).node;
+  fourth.setSelectionRange(2,6,'backward');fourth.scrollTop=31;
   harness.switchTab(4);
   assert.equal(editor.value,'unsaved fourth');
-  assert.equal(editor.selectionStart,3);
-  assert.equal(editor.scrollTop,23);
+  assert.equal(editor.selectionStart,2);
+  assert.equal(editor.selectionEnd,6);
+  assert.equal(editor.selectionDirection,'backward');
+  assert.equal(editor.scrollTop,31);
   const divider=harness.state().dividers[0];
   divider.emit('pointerdown',{button:0,isPrimary:true,pointerId:8,clientX:240,preventDefault(){}});
   assert.equal(harness.state().resizing,true);
@@ -1594,6 +1598,9 @@ test('IME composition is one undo transaction and cannot modify another document
   assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'a');assert.equal(first.dirty,false);
   assert.equal(api.runDocumentHistory(true),true);assert.equal(editor.value,'a日');
   api.startDocumentComposition();api.input('a日本');
+  editor.value='foreign native history';
+  assert.equal(api.runDocumentHistory(false),false);
+  assert.equal(editor.value,'a日本');
   api.switchTo(second);
   assert.equal(api.staleCompositionInput({isComposing:true}),true);
   assert.equal(api.staleCompositionInput({inputType:'insertText'}),false);
@@ -1714,4 +1721,31 @@ test('close refuses to discard a document while its save is pending', async () =
     const close=new Function('tabs','workspaceNotice',"let activeTabId=1;"+code+";return closeTab;")([tab],s=>notices.push(s));
     await close(1);assert.equal(notices.length,1);assert.match(notices[0],/being saved/);
   }
+});
+
+test('split headers expand for large interface fonts without clipping the title', () => {
+  assert.match(html,/\.document-split-header\s*\{[^}]*flex:0 0 auto; min-height:32px/);
+});
+test('editor formatting respects active composition, AltGraph and selected ranges', () => {
+  const handlers=between("editor.addEventListener('keydown', e => {", "// ── Autohide toolbar");
+  const editor={value:'- selected',selectionStart:2,selectionEnd:10,readOnly:false,events:{},addEventListener(type,fn){this.events[type]=fn},
+    setRangeText(value,start,end){this.value=this.value.slice(0,start)+value+this.value.slice(end);this.selectionStart=this.selectionEnd=start+value.length}};
+  const tab={};let edits=0,previews=0,prevented=0;
+  const api=new Function('editor','tab','noteEditorEdit','renderPreview',
+    "let currentMode='split',documentComposition=null,smartPunctEnabled=true;function getActiveTab(){return tab}function documentHistoryShortcut(){return null}function prepareDocumentEdit(){}function updateStats(){}function updateCursor(){}function updateSelection(){}"+
+    handlers+";return {compose:()=>documentComposition={owner:tab,committed:false},finish:()=>documentComposition=null};")(editor,tab,()=>edits++,()=>previews++);
+  const fire=(key,extra={})=>editor.events.keydown({key,preventDefault(){prevented++},...extra});
+  fire('Enter');assert.equal(prevented,0);assert.equal(editor.value,'- selected');
+  fire('-');assert.equal(prevented,0);
+  api.compose();fire('Tab');assert.equal(prevented,0);api.finish();
+  fire('b',{ctrlKey:true,getModifierState:()=>true});assert.equal(prevented,0);
+  fire('Tab');assert.equal(editor.value,'-   ');assert.equal(edits,1);assert.equal(previews,1);
+});
+test('resize into a compact viewport exits Markdown side-by-side mode', () => {
+  const controller=between("window.addEventListener('resize',()=>{\n  cancelDocumentSplitResize()", 'function renderTabs() {');
+  let resize,calls=[];
+  const window={addEventListener(type,fn){resize=fn}};
+  const api=new Function('window','calls',"let currentMode='split',mobile=true,documentSplitDrag=null;function cancelDocumentSplitResize(){}function closeDocumentSplitMenu(){}function isLeafMobile(){return mobile}function setMode(mode){calls.push(mode);currentMode=mode}function renderDocumentSplits(){calls.push('render')}"+controller+";return {wide:()=>mobile=false};")(window,calls);
+  resize();assert.deepEqual(calls,['preview']);
+  api.wide();resize();assert.deepEqual(calls,['preview','render']);
 });
