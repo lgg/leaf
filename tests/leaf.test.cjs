@@ -1792,3 +1792,23 @@ test('scroll percentages clamp rubber-band overscroll and invalid extents', () =
   assert.equal(fn(node,outer),0);node.scrollTop=1000;assert.equal(fn(node,outer),1);
   node.scrollHeight=NaN;assert.equal(fn(node,outer),0);
 });
+
+test('Just Write expires without typing and restores split eligibility even when storage is unavailable', () => {
+  const source=between('const JUST_WRITE_KEY', 'function checkJustWriteRelease(');
+  const elements=new Map();const get=id=>{if(!elements.has(id))elements.set(id,{checked:false,disabled:false});return elements.get(id)};
+  const classes=new Set(),document={body:{classList:{add:k=>classes.add(k),remove:k=>classes.delete(k)}},getElementById:get};
+  const data={},localStorage={getItem:k=>data[k]||null,setItem:(k,v)=>data[k]=v,removeItem:k=>delete data[k]};
+  let now=1000,next=0,renders=0;const jobs=new Map(),timer={setTimeout(fn,ms){const id=++next;jobs.set(id,{fn,ms});return id},clearTimeout:id=>jobs.delete(id)};
+  const api=new Function('document','localStorage','timer','clock','renderTabs',
+    "const Date={now:clock},editor={value:'draft'},activeTabId=9,setTimeout=timer.setTimeout,clearTimeout=timer.clearTimeout;"+
+    source+";return {activateJustWrite,checkJustWrite,deactivateJustWrite,active:()=>justWriteActive,owner:()=>justWriteTabId};")(document,localStorage,timer,()=>now,()=>renders++);
+  api.checkJustWrite();assert.equal(jobs.size,0);
+  api.activateJustWrite();assert.equal(api.active(),true);assert.equal(jobs.size,1);assert.equal(classes.has('just-write'),true);
+  now+=30*60*1000;const job=[...jobs.values()][0];jobs.clear();job.fn();
+  assert.equal(api.active(),false);assert.equal(classes.has('just-write'),false);assert.equal(renders,2);
+  data['leaf-just-write-state']=JSON.stringify({until:now+1000,wordStart:0});
+  api.checkJustWrite();assert.equal(api.owner(),9);assert.equal(jobs.size,1);api.deactivateJustWrite(null,false);
+  localStorage.setItem=()=>{throw Error('blocked')};localStorage.removeItem=()=>{throw Error('blocked')};
+  api.activateJustWrite();assert.equal(api.active(),true);now+=30*60*1000;
+  const last=[...jobs.values()][0];jobs.clear();last.fn();assert.equal(api.active(),false);
+});
