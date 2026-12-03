@@ -2423,6 +2423,10 @@ async function saveFile() {
         workspaceNotice('The original file changed or cannot be verified. Your draft is intact; export a separate copy.');
         return false;
       }
+      if(typeof originatingTab.savedText==='string'&&contents===originatingTab.savedText){
+        finishDocumentSave(tabId,contents,previousHandle,previousHandle.name||filename,originatingTab);
+        return true;
+      }
       writable = await previousHandle.createWritable();
       await writable.write(blob);
       // Writes are staged until close; check while the original is intact.
@@ -2433,7 +2437,13 @@ async function saveFile() {
         return false;
       }
       await writable.close();
-      originatingTab.webDiskBytes=new Uint8Array(await blob.arrayBuffer());
+      const written=new Uint8Array(await blob.arrayBuffer());
+      const verified=new Uint8Array(await (await previousHandle.getFile()).arrayBuffer());
+      if(verified.length!==written.length||verified.some((byte,i)=>byte!==written[i])){
+        workspaceNotice('File changed after saving. Your draft is retained; verify the destination.');
+        return false;
+      }
+      originatingTab.webDiskBytes=written;
       finishDocumentSave(tabId, contents, previousHandle, previousHandle.name || filename, originatingTab);
       return true;
     } catch (error) {
@@ -2455,7 +2465,13 @@ async function saveFile() {
       writable = await handle.createWritable();
       await writable.write(blob);
       await writable.close();
-      originatingTab.webDiskBytes=new Uint8Array(await blob.arrayBuffer());
+      const written=new Uint8Array(await blob.arrayBuffer());
+      const verified=new Uint8Array(await (await handle.getFile()).arrayBuffer());
+      if(verified.length!==written.length||verified.some((byte,i)=>byte!==written[i])){
+        workspaceNotice('File changed after saving. Your draft is retained; verify the destination.');
+        return false;
+      }
+      originatingTab.webDiskBytes=written;
       finishDocumentSave(tabId, contents, handle, handle.name || filename, originatingTab);
       return true;
     } catch (error) {
@@ -4527,6 +4543,7 @@ let workspaceLastPayload = null;
 let workspaceLastRaw = null;
 let workspaceConflictMode = false;
 let workspaceLastConflictPayload = null;
+let workspaceLastConflictRaw = null;
 let storageWarningShown = false;
 
 function workspaceSnapshot() {
@@ -4551,16 +4568,16 @@ function persistWorkspace() {
   clearTimeout(workspaceSaveTimer);
   workspaceSaveTimer = null;
   workspaceFirstEditAt = 0;
-  const payload = JSON.stringify(workspaceSnapshot());
-  // Do not write on reload, pagehide, or idle if nothing actually changed.
-  if (payload === workspaceLastPayload &&
-      (!workspaceConflictMode || workspaceLastConflictPayload === payload)) return true;
   try {
-    // A second browser tab must never silently overwrite this tab's changes.
+    const payload = JSON.stringify(workspaceSnapshot());
+    // Null also matters: a first write must not replace an existing primary
+    // that appeared since startup or could not be restored.
     const current = localStorage.getItem(WORKSPACE_KEY);
-    if (workspaceLastRaw !== null && current !== workspaceLastRaw) {
-      workspaceConflictMode = true;
-    }
+    if (current !== workspaceLastRaw) workspaceConflictMode = true;
+    // A previously successful write is not evidence that recovery still exists.
+    if (payload===workspaceLastPayload && (!workspaceConflictMode ||
+        (workspaceLastConflictPayload===payload && workspaceLastConflictRaw!==null &&
+         localStorage.getItem(workspaceConflictKey)===workspaceLastConflictRaw))) return true;
     const raw = JSON.stringify({
       ...JSON.parse(payload), writerId: workspaceWriterId,
       savedAt: new Date().toISOString()
@@ -4571,11 +4588,13 @@ function persistWorkspace() {
     workspaceLastPayload = payload;
     if (workspaceConflictMode) {
       workspaceLastConflictPayload = payload;
+      workspaceLastConflictRaw = raw;
       workspaceNotice('Another Leaf window changed this workspace. Your edits are saved in a separate local recovery copy.');
-      refreshRecoveryControl();
+      if(typeof refreshRecoveryControl==='function')refreshRecoveryControl();
     } else {
       workspaceLastRaw = raw;
-      localStorage.removeItem(AUTOSAVE_KEY);
+      // Do not delete a legacy autosave unless its contents were migrated.
+      // Declining recovery or a corrupt primary must never erase that draft.
     }
     return true;
   } catch (error) {
@@ -4607,24 +4626,27 @@ window.addEventListener('storage', event => {
 
 function restoreWorkspace(backupRaw = null) {
   try {
-    const raw = backupRaw || localStorage.getItem(WORKSPACE_KEY);
+    if(backupRaw && ((typeof webSaveInProgress!=='undefined'&&webSaveInProgress)||
+        (typeof webOpenInProgress!=='undefined'&&webOpenInProgress))) return false;
+    const primaryRaw=localStorage.getItem(WORKSPACE_KEY);
+    const raw = backupRaw || primaryRaw;
     if (!raw) return false;
     const data = JSON.parse(raw);
     if (!data || !Array.isArray(data.tabs)) return false;
     const seen = new Set();
-    const stored = data.tabs.filter(tab => {
-      if (!tab || !Number.isSafeInteger(tab.id) || tab.id < 1 ||
-          typeof tab.name !== 'string' || typeof tab.content !== 'string' ||
-          seen.has(tab.id)) return false;
-      seen.add(tab.id);
-      return true;
-    });
-    if (stored.length === 0) return false;
+    // Never partially restore and later replace the source with a truncated
+    // session. Even a single invalid entry requires retaining the full source.
+    const stored = data.tabs;
+    if(!stored.length || !stored.every(tab=>{
+      if(!tab||!Number.isSafeInteger(tab.id)||tab.id<1||tab.id>=Number.MAX_SAFE_INTEGER-1||
+          typeof tab.name!=='string'||typeof tab.content!=='string'||seen.has(tab.id))return false;
+      seen.add(tab.id);return true;
+    }))return false;
     if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
     if(typeof resetDocumentSplitWorkspace==='function')resetDocumentSplitWorkspace();
     tabs = stored.map(tab => ({
-      id: tab.id, name: tab.name, label: tab.label || '',
-      browserTitle: tab.browserTitle || '', content: tab.content.replace(/\r\n?/g,'\n'),
+      id: tab.id, name: tab.name, label: typeof tab.label==='string'?tab.label:'',
+      browserTitle: typeof tab.browserTitle==='string'?tab.browserTitle:'', content: tab.content.replace(/\r\n?/g,'\n'),
       handle: null, dirty: Boolean(tab.dirty), readonly: Boolean(tab.readonly), webOpened: Boolean(tab.webOpened)
     }));
     activeTabId = tabs.some(tab => tab.id === data.activeTabId)
@@ -4642,7 +4664,7 @@ function restoreWorkspace(backupRaw = null) {
     if (currentMode !== 'write') renderPreview();
     renderTabs();
     if(typeof restoreActiveDocumentPosition==='function')restoreActiveDocumentPosition(null);
-    workspaceLastRaw = localStorage.getItem(WORKSPACE_KEY);
+    workspaceLastRaw = primaryRaw;
     workspaceLastPayload = JSON.stringify(workspaceSnapshot());
     workspaceConflictMode = Boolean(backupRaw);
     if (backupRaw) workspaceLastConflictPayload = null;
@@ -4664,7 +4686,7 @@ function availableWorkspaceRecoveries() {
         const raw = localStorage.getItem(key);
         const data = JSON.parse(raw);
         if (data && Array.isArray(data.tabs) && data.tabs.length) {
-          results.push({key, raw, savedAt: data.savedAt || ''});
+          results.push({key, raw, savedAt: typeof data.savedAt==='string'?data.savedAt:''});
         }
       } catch (error) {
         // One damaged backup must not hide other valid recovery copies.
@@ -4768,7 +4790,7 @@ function restoreAutosave() {
     const raw = localStorage.getItem(AUTOSAVE_KEY);
     if (!raw) return;
     const data = JSON.parse(raw);
-    if (data.content && data.content !== '') {
+    if (typeof data.content==='string' && data.content !== '') {
       const dt = new Date(data.savedAt).toLocaleTimeString();
       const restore = confirm('An autosaved draft of "' + (data.filename || 'untitled') + '" was found from ' + dt + '.\n\nRestore it?');
       if (restore) {
@@ -4781,7 +4803,9 @@ function restoreAutosave() {
         updateStats();
         if (currentMode !== 'write') renderPreview();
       }
-      localStorage.removeItem(AUTOSAVE_KEY);
+      // Keep the legacy source until a confirmed migration. In particular,
+      // do not delete it on decline or before the new workspace is durable.
+      if(restore && persistWorkspace()===true)localStorage.removeItem(AUTOSAVE_KEY);
     }
   } catch(e) {}
 }
