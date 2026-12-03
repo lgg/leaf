@@ -1213,7 +1213,7 @@ test('document splits retain canonical editor and expose resize and tab actions'
 
 test('split controller activates the real editor, preserves drafts and cursor, and never closes a tab when removing a view', () => {
   const controller=between('const MAX_DOCUMENT_SPLITS = 4;', 'function renderTabs() {');
-  const scrollHelpers=between('function getScrollPct(', 'function makeDocumentScrollGuard(');
+  const scrollHelpers=between('function scrollExtent(', 'function makeDocumentScrollGuard(');
   const saveAndSwitch=between('function saveActiveTabState() {','function newTab() {');
   class Node {
     constructor(){
@@ -1304,7 +1304,7 @@ test('split controller activates the real editor, preserves drafts and cursor, a
 
 test('split position resets when a document has no saved cursor and hidden views preserve selection', () => {
   const source=between('function captureDocumentSplitPosition(', 'function rememberDocumentSplitPosition(');
-  const scroll=between('const documentScrollWrites=', 'function makeDocumentScrollGuard(');
+  const scroll=between('function scrollExtent(', 'function makeDocumentScrollGuard(');
   const {restoreDocumentSplitPosition}=new Function(scroll+source+';return {restoreDocumentSplitPosition};')();
   const node={scrollTop:99,scrollLeft:10,setSelectionRange(a,b,d){this.selection=[a,b,d]}};
   restoreDocumentSplitPosition(node,null);
@@ -1435,7 +1435,7 @@ test('native font picker rejects unpaired UTF-16 surrogates', () => {
 });
 
 test('deferred scroll restoration is bound to the exact tab, mode and generation', () => {
-  const code=between('const documentScrollWrites=', 'function setMode(');
+  const code=between('function scrollExtent(', 'function setMode(');
   const api=new Function(code+";let documentScrollRevision=1,currentMode='split',tab={id:1};function getActiveTab(){return tab}"+
     ";return {applyScrollPct,makeDocumentScrollGuard,getTab:()=>tab,change:()=>{documentScrollRevision++},replace:()=>{tab={id:1}}};")();
   const el={scrollHeight:1000,clientHeight:100,scrollTop:0};
@@ -1472,7 +1472,7 @@ test('editor and split mirrors use the same configured font weight', () => {
 test('inactive document scroll transfers between single and split layouts by proportion', () => {
   const code=between('function captureDocumentSplitMirrorPosition(', 'function activateDocumentSplitMirror(');
   const helpers=between('function captureDocumentSplitPosition(', 'function restoreActiveDocumentPosition(');
-  const scroll=between('const documentScrollWrites=', 'function makeDocumentScrollGuard(');
+  const scroll=between('function scrollExtent(', 'function makeDocumentScrollGuard(');
   const api=new Function(helpers+scroll+code+';return {captureDocumentSplitMirrorPosition,restoreDocumentSplitMirrorPosition};')();
   const node={scrollHeight:1000,clientHeight:100,scrollTop:0,scrollLeft:0,selectionStart:2,selectionEnd:3,selectionDirection:'forward',setSelectionRange(a,b,d){this.selectionStart=a;this.selectionEnd=b;this.selectionDirection=d}};
   api.restoreDocumentSplitMirrorPosition(node,{start:4,end:7,scroll:0,left:0,split:false,pct:.75});
@@ -1622,7 +1622,7 @@ test('IME composition is one undo transaction and cannot modify another document
 
 test('preview scroll is isolated per document and survives editor mirror snapshots', () => {
   const pos=between('function captureDocumentSplitPosition(', 'function resetDocumentSplitWorkspace(');
-  const scroll=between('function getScrollPct(', 'function makeDocumentScrollGuard(');
+  const scroll=between('function scrollExtent(', 'function makeDocumentScrollGuard(');
   const mirror=between('function captureDocumentSplitMirrorPosition(', 'function activateDocumentSplitMirror(');
   const editor={scrollHeight:1000,clientHeight:100,scrollTop:90,scrollLeft:0,selectionStart:2,selectionEnd:3,selectionDirection:'forward',setSelectionRange(a,b,d){this.selectionStart=a;this.selectionEnd=b;this.selectionDirection=d}};
   const outer={scrollHeight:100,clientHeight:100,scrollTop:0};
@@ -1664,7 +1664,7 @@ test('mode changes preserve independent editor and preview positions when sync i
   assert.deepEqual(fn({pct:.3},'write',false,'editor'),{editorPct:.3,previewPct:.3});
 });
 test('programmatic scroll events do not steal ownership or block an immediate reverse gesture', () => {
-  const source=between('function getScrollPct(', 'function makeDocumentScrollGuard(');
+  const source=between('function scrollExtent(', 'function makeDocumentScrollGuard(');
   const handlers=between('// Ignore only the scroll events caused by our own writes.', 'function updateSyncIcon()');
   const makeNode=()=>({scrollTop:0,scrollHeight:1000,clientHeight:100,events:{},addEventListener(type,fn){this.events[type]=fn}});
   const editor=makeNode(),preview=makeNode(),outer=makeNode(),button=makeNode();
@@ -1687,7 +1687,7 @@ test('split mirrors share selection and CRT typography with the canonical editor
 });
 
 test('synchronized preview restores the real last scroll source even with a short editor', () => {
-  const source=between('function getScrollPct(', 'function makeDocumentScrollGuard(')+between('function captureDocumentSplitPosition(', 'function resetDocumentSplitWorkspace(');
+  const source=between('function scrollExtent(', 'function makeDocumentScrollGuard(')+between('function captureDocumentSplitPosition(', 'function resetDocumentSplitWorkspace(');
   const editor={scrollHeight:100,clientHeight:100,scrollTop:0,scrollLeft:0,setSelectionRange(){}};
   const outer={scrollHeight:100,clientHeight:100,scrollTop:0};
   const preview={scrollHeight:1000,clientHeight:100,scrollTop:0};
@@ -1752,7 +1752,7 @@ test('resize into a compact viewport exits Markdown side-by-side mode', () => {
 
 test('changing typography preserves each visible pane scroll independently without moving the caret', () => {
   const helper=between('function applyDocumentTypography(', 'function splitLayoutAvailable(');
-  const scroll=between('function getScrollPct(', 'function makeDocumentScrollGuard(');
+  const scroll=between('function scrollExtent(', 'function makeDocumentScrollGuard(');
   const makeNode=(top,height=1000)=>({scrollTop:top,scrollHeight:height,clientHeight:100,selectionStart:2,selectionEnd:5,isConnected:true});
   const editor=makeNode(180),outer=makeNode(0,100),preview=makeNode(450),mirror=makeNode(720);
   const values={};
@@ -1766,4 +1766,29 @@ test('changing typography preserves each visible pane scroll independently witho
   assert.equal(api.revision(),1);assert.equal(api.consumeDocumentScrollWrite(editor),true);
   assert.equal(api.consumeDocumentScrollWrite(preview),true);assert.equal(api.consumeDocumentScrollWrite(mirror),true);
   api.applyDocumentTypography({'--editor-font':'Arial','--editor-weight':'400'});assert.equal(api.revision(),1);
+});
+
+test('hidden document positions adapt to font reflow and preserve preview ownership', () => {
+  const pos=between('function captureDocumentSplitPosition(', 'function resetDocumentSplitWorkspace(');
+  const scroll=between('function scrollExtent(', 'function makeDocumentScrollGuard(');
+  const mirror=between('function captureDocumentSplitMirrorPosition(', 'function activateDocumentSplitMirror(');
+  const node=(height,top=0)=>({scrollHeight:height,clientHeight:100,scrollTop:top,scrollLeft:0,selectionStart:2,selectionEnd:5,setSelectionRange(a,b){this.selectionStart=a;this.selectionEnd=b}});
+  const editor=node(1000,225),outer=node(100),preview=node(1000,720),inactive=node(1900);
+  const api=new Function('editor','documentSplitScroll','preview',"let currentMode='write',activeTabId=1,scrollSynced=true,documentSplitRenderedVisible=false,lastScrolledPane='editor';const documentSplitPositions=new Map();function getActiveTab(){return {id:activeTabId}}function documentSplitsVisible(){return false}"+scroll+pos+mirror+";return {rememberDocumentSplitPosition,restoreActiveDocumentPosition,restoreDocumentSplitMirrorPosition,positions:documentSplitPositions,mode:m=>currentMode=m};")(editor,outer,preview);
+  api.rememberDocumentSplitPosition();const saved=api.positions.get(1);
+  editor.scrollHeight=1900;api.restoreActiveDocumentPosition(saved);assert.equal(editor.scrollTop,450);
+  assert.equal(editor.selectionStart,2);assert.equal(editor.selectionEnd,5);
+  api.restoreDocumentSplitMirrorPosition(inactive,{split:true,extent:900,scroll:225,pct:.25,start:2,end:5});
+  assert.equal(inactive.scrollTop,450);
+  api.mode('preview');api.rememberDocumentSplitPosition();
+  const fromPreview=api.positions.get(1);assert.equal(fromPreview.lastViewMode,'preview');
+  assert.equal(fromPreview.lastScrolledPane,'preview');
+  api.mode('split');api.restoreActiveDocumentPosition(fromPreview);
+  assert.equal(preview.scrollTop,720);assert.equal(editor.scrollTop,1440);
+});
+test('scroll percentages clamp rubber-band overscroll and invalid extents', () => {
+  const fn=new Function(between('function scrollExtent(', 'const documentScrollWrites=')+';return getScrollPct;')();
+  const node={scrollHeight:1000,clientHeight:100,scrollTop:-100},outer={scrollHeight:100,clientHeight:100,scrollTop:0};
+  assert.equal(fn(node,outer),0);node.scrollTop=1000;assert.equal(fn(node,outer),1);
+  node.scrollHeight=NaN;assert.equal(fn(node,outer),0);
 });
