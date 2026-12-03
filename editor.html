@@ -2412,36 +2412,49 @@ async function saveFile() {
 
   if (previousHandle) {
     if(!await webSaveTargetAvailable(previousHandle,originatingTab))return false;
+    let writable;
     try {
-      const writable = await previousHandle.createWritable();
+      // Compare exact bytes, not normalized textarea text. A changed disk file
+      // must never be overwritten by a stale tab. Keep the handle on failure.
+      const current=new Uint8Array(await (await previousHandle.getFile()).arrayBuffer());
+      const expected=originatingTab.webDiskBytes;
+      if(!expected||current.length!==expected.length||current.some((byte,i)=>byte!==expected[i])){
+        workspaceNotice('The original file changed or cannot be verified. Your draft is intact; export a separate copy.');
+        return false;
+      }
+      writable = await previousHandle.createWritable();
       await writable.write(blob);
       await writable.close();
+      originatingTab.webDiskBytes=new Uint8Array(await blob.arrayBuffer());
       finishDocumentSave(tabId, contents, previousHandle, previousHandle.name || filename, originatingTab);
       return true;
     } catch (error) {
-      // Lost file permission; fall back to Save As.
-      if(!tabs.includes(originatingTab))return false;
-      if(originatingTab.handle===previousHandle)originatingTab.handle=null;
-      if (getActiveTab()===originatingTab && fileHandle===previousHandle) fileHandle = null;
+      try{await writable?.abort();}catch(_){}
+      workspaceNotice('File saving failed. Your document is still open; retry or export a separate copy.');
+      return false;
     }
   }
 
   if(!tabs.includes(originatingTab))return false;
   if ('showSaveFilePicker' in window) {
+    let writable;
     try {
       const handle = await window.showSaveFilePicker({
         suggestedName: filename,
         types: [{description:'Text files',accept:{'text/plain':['.txt','.md']}}]
       });
       if(!await webSaveTargetAvailable(handle,originatingTab))return false;
-      const writable = await handle.createWritable();
+      writable = await handle.createWritable();
       await writable.write(blob);
       await writable.close();
+      originatingTab.webDiskBytes=new Uint8Array(await blob.arrayBuffer());
       finishDocumentSave(tabId, contents, handle, handle.name || filename, originatingTab);
       return true;
     } catch (error) {
-      // Cancelling Save As is not equivalent to saving the document.
-      if (error.name === 'AbortError') return false;
+      try{await writable?.abort();}catch(_){}
+      // A failed/cancelled picker or write is not a successful download.
+      if(error.name!=='AbortError')workspaceNotice('File saving failed. Your draft is retained.');
+      return false;
     }
   }
 
@@ -2452,8 +2465,10 @@ async function saveFile() {
   link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(objectUrl), 3000);
-  finishDocumentSave(tabId, contents, null, filename, originatingTab);
-  return true;
+  // A browser download cannot report whether the destination was actually
+  // written, cancelled, or blocked. Never authorize a subsequent tab close.
+  workspaceNotice('Download requested. Verify the downloaded file before discarding this draft; Leaf cannot confirm the write.');
+  return false;
   }finally{originatingTab.webSavePending=false;webSaveInProgress=false;}
 }
 
@@ -2488,12 +2503,14 @@ async function openFileWithHandle() {
         types:[{description:'Text files',accept:{'text/plain':['.txt','.md']}}]
       });
       // Finish all asynchronous reads before selecting or mutating a tab.
-      const file=await handle.getFile(),text=await file.text();
+      const file=await handle.getFile(),bytes=new Uint8Array(await file.arrayBuffer());
+      const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
       if(webSaveInProgress){workspaceNotice('A document is being saved. Retry opening after it finishes.');return true;}
       const existing=await findWebHandleOwner(handle,null);
       if(existing){switchTab(existing.id);return true;}
       if(webSaveInProgress){workspaceNotice('A document is being saved. Retry opening after it finishes.');return true;}
       showWebDocument(file.name,text,handle);
+      getActiveTab().webDiskBytes=bytes;
       return true;
     }catch(e){if(e.name==='AbortError')return true;return false;}
   }
@@ -4402,7 +4419,10 @@ async function closeTab(id) {
   if (!tab) return;
   if(tab.webSavePending||tab.nativeSavePending){workspaceNotice('This document is being saved. Close it after saving finishes.');return;}
 
-  if(id===activeTabId&&typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+  if(id===activeTabId){
+    if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+    if(typeof saveActiveTabState==='function')saveActiveTabState();
+  }
   // Check for unsaved changes
   if (tab.dirty || (id === activeTabId && isDirty)) {
     const answer = confirm('Save "' + tab.name + '" before closing?');
@@ -4413,7 +4433,10 @@ async function closeTab(id) {
       // Switch to it and save
       switchTab(id);
       if (!await saveFile()) return;
-      if(id===activeTabId&&typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+      if(id===activeTabId){
+        if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+        if(typeof saveActiveTabState==='function')saveActiveTabState();
+      }
       // The OS picker / disk write is asynchronous. If typing continued while
       // awaiting Save, do not close and lose edits that were never persisted.
       const afterSave = tabs.find(item => item.id === id);
@@ -4509,7 +4532,7 @@ function persistWorkspace() {
   const payload = JSON.stringify(workspaceSnapshot());
   // Do not write on reload, pagehide, or idle if nothing actually changed.
   if (payload === workspaceLastPayload &&
-      (!workspaceConflictMode || workspaceLastConflictPayload === payload)) return;
+      (!workspaceConflictMode || workspaceLastConflictPayload === payload)) return true;
   try {
     // A second browser tab must never silently overwrite this tab's changes.
     const current = localStorage.getItem(WORKSPACE_KEY);
@@ -4532,11 +4555,13 @@ function persistWorkspace() {
       workspaceLastRaw = raw;
       localStorage.removeItem(AUTOSAVE_KEY);
     }
+    return true;
   } catch (error) {
     if (!storageWarningShown) {
       storageWarningShown = true;
       workspaceNotice('Browser storage is full or unavailable. Export your Markdown documents to avoid losing work.');
     }
+    return false;
   }
 }
 
@@ -4650,7 +4675,11 @@ document.getElementById('btn-recover-workspace').addEventListener('click', () =>
       new Date(backup.savedAt).toLocaleString() + '? Your current workspace will be preserved separately.')) return;
   // Preserve the current primary state before replacing it with the selected backup.
   // A restore should survive a full reload, not merely update the in-memory editor.
-  persistWorkspace();
+  if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+  if(persistWorkspace()!==true){
+    workspaceNotice('Recovery cancelled: current workspace could not be backed up. Export your drafts first.');
+    return;
+  }
   try {
     const primaryRaw = localStorage.getItem(WORKSPACE_KEY);
     if (primaryRaw) {
@@ -4658,6 +4687,11 @@ document.getElementById('btn-recover-workspace').addEventListener('click', () =>
         Date.now().toString(36) + '-' + workspaceWriterId;
       localStorage.setItem(previousKey, primaryRaw);
     }
+    // Preserve this window's actual workspace too, even if its most recent
+    // save went to a separate conflict key instead of the primary.
+    const liveRaw=JSON.stringify({...workspaceSnapshot(),savedAt:new Date().toISOString()});
+    const liveKey=WORKSPACE_CONFLICT_PREFIX+'before-restore-live-'+Date.now().toString(36)+'-'+workspaceWriterId;
+    localStorage.setItem(liveKey,liveRaw);
     if (!restoreWorkspace(backup.raw)) {
       workspaceNotice('Recovery data is invalid. Your current draft was left untouched.');
       return;
@@ -4665,8 +4699,8 @@ document.getElementById('btn-recover-workspace').addEventListener('click', () =>
     workspaceConflictMode = false;
     workspaceLastConflictPayload = null;
     workspaceLastPayload = null;
-    persistWorkspace();
-    if (workspaceConflictMode || workspaceLastPayload === null) {
+    const recoveredPersisted=persistWorkspace();
+    if (recoveredPersisted!==true||workspaceConflictMode || workspaceLastPayload === null) {
       workspaceNotice('The recovered draft is loaded, but could not be made primary. Export it as Markdown.');
     } else {
       workspaceNotice('Recovered draft restored. The previous workspace is stored as a separate backup.');
