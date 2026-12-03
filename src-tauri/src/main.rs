@@ -25,6 +25,9 @@ struct DesktopState {
     write_guard: Mutex<()>,
     // A corrupt existing recovery session must never be replaced by a blank one.
     session_restore_failed: AtomicBool,
+    // Held until process exit; another Leaf instance cannot replace our recovery
+    // session or race an in-place document overwrite.
+    session_lock: Mutex<Option<fs::File>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -228,6 +231,30 @@ fn validate_session_shape(session: Session) -> Result<Session, String> {
     Ok(session)
 }
 
+fn acquire_session_lock(lock_path: &Path) -> Result<fs::File, String> {
+    // Keep the sidecar inode stable. Never remove the lock file: on Unix that
+    // would let another process lock a different inode under the same name.
+    let lock = fs::OpenOptions::new().read(true).write(true).create(true)
+        .open(lock_path).map_err(|_| "Cannot open the recovery session lock.".to_string())?;
+    fs2::FileExt::try_lock_exclusive(&lock)
+        .map_err(|_| "Another Leaf instance owns recovery storage, or locking is unavailable. Save new drafts to a new file and close the other instance first.".to_string())?;
+    Ok(lock)
+}
+
+fn hold_session_lock(app: &tauri::AppHandle, state: &DesktopState) -> Result<(), String> {
+    let mut slot = state.session_lock.lock().map_err(|_| "Recovery lock is unavailable.".to_string())?;
+    if slot.is_none() {
+        let path = session_file(app)?.with_file_name("session-v1.lock");
+        *slot = Some(acquire_session_lock(&path)?);
+    }
+    Ok(())
+}
+
+fn owns_session_lock(state: &DesktopState) -> Result<bool, String> {
+    state.session_lock.lock().map(|slot| slot.is_some())
+        .map_err(|_| "Recovery lock is unavailable.".to_string())
+}
+
 fn read_session(app: &tauri::AppHandle) -> Result<Session, String> {
     let path = session_file(app)?;
     match fs::File::open(path) {
@@ -360,6 +387,10 @@ fn write_checked(
         },
     };
     atomic_write_guarded(destination, contents.as_bytes(), guard, create_only)?;
+    verify_saved_document(destination, contents)
+}
+
+fn verify_saved_document(destination: &Path, contents: &str) -> Result<Document, String> {
     let saved = read_document(destination)?;
     if saved.revision != digest(contents.as_bytes()) {
         return Err("The file changed again after writing. Your draft remains open; verify the destination.".into());
@@ -453,7 +484,22 @@ async fn desktop_save(
     };
     let checked = revisions.as_ref().map(|(expected, approved)| (expected.as_str(), approved.as_str()));
     let encoded = apply_line_ending(&content, &line_ending)?;
-    let saved = write_serialized(&state, &destination, &encoded, checked)?;
+    let saved = if owns_session_lock(&state)? {
+        write_serialized(&state, &destination, &encoded, checked)?
+    } else {
+        // A second instance may still export its drafts to a NEW document,
+        // but must not overwrite an existing file while another instance owns
+        // recovery storage. No-clobber handles creation races at commit time.
+        if checked.is_some() {
+            return Err("Another Leaf instance may be editing this file. Use Save As with a new filename.".into());
+        }
+        if encoded.len() > MAX_DOCUMENT_BYTES {
+            return Err("Document exceeds the 32 MB safety limit.".into());
+        }
+        let _guard = state.write_guard.lock().map_err(|_| "Native save queue unavailable.".to_string())?;
+        atomic_write_guarded(&destination, encoded.as_bytes(), None, true)?;
+        verify_saved_document(&destination, &encoded)?
+    };
     remember(&state, &saved)?;
     Ok(Some(saved.into()))
 }
@@ -544,7 +590,7 @@ async fn desktop_export_zip(app: tauri::AppHandle, bytes: Vec<u8>) -> Result<boo
 
 #[tauri::command]
 fn desktop_restore(app: tauri::AppHandle, state: State<'_, DesktopState>) -> Result<Restored, String> {
-    let session = protect_failed_restore(&state, read_session(&app))?;
+    let session = protect_failed_restore(&state, hold_session_lock(&app, &state).and_then(|_| read_session(&app)))?;
     let mut tabs = Vec::new();
     // The complete session was validated before returning; never truncate it.
     for saved in session.tabs.into_iter() {
@@ -578,7 +624,7 @@ fn desktop_save_session(
     state: State<'_, DesktopState>,
     session: Session,
 ) -> Result<(), String> {
-    if state.session_restore_failed.load(Ordering::SeqCst) {
+    if state.session_restore_failed.load(Ordering::SeqCst) || !owns_session_lock(&state)? {
         return Err("Original recovery session must be preserved. Save drafts with Save As; repair the session separately.".into());
     }
     if session.tabs.len() > 60 { return Err("Too many open tabs for session recovery.".into()); }
@@ -971,6 +1017,18 @@ mod tests {
         fs::write(&invalid, b"original").unwrap();
         assert!(read_document(&invalid).is_err());
         assert!(canonical_save_destination(&invalid).is_err());
+    }
+
+    #[test]
+    fn recovery_lock_is_exclusive_and_released_when_owner_drops() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join("session-v1.lock");
+        let first = acquire_session_lock(&lock_path).unwrap();
+        assert!(acquire_session_lock(&lock_path).is_err());
+        drop(first);
+        let second = acquire_session_lock(&lock_path).unwrap();
+        assert!(lock_path.is_file());
+        drop(second);
     }
 
     #[test]
