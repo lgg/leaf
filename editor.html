@@ -1384,7 +1384,7 @@
 }
 .document-split-header { display:flex; align-items:center; flex:0 0 32px;
   min-width:0; border-bottom:1px solid var(--border); background:var(--surface);
-  color:var(--muted); font:11px 'JetBrains Mono',monospace; }
+  color:var(--muted); font-family:var(--ui-font); font-size:var(--ui-font-size); }
 .document-split-header[hidden] { display:none !important; }
 .document-splits #editor-scroll .document-split-header { color:var(--text); box-shadow:inset 0 -2px var(--accent); }
 .document-split-title { flex:1; min-width:0; padding:8px 10px; white-space:nowrap; overflow:hidden;
@@ -1400,13 +1400,13 @@
 .document-split-target[data-split-edge="left"] { box-shadow:inset 5px 0 var(--accent); }
 .document-split-target[data-split-edge="right"] { box-shadow:inset -5px 0 var(--accent); }
 .tab-name.document-split-draggable { cursor:grab; user-select:none; touch-action:none; }
-.tab-name.document-split-visible::after { content:' ▥'; color:var(--accent); }
+.tab-name.document-split-visible::before { content:'▥ '; color:var(--accent); }
 #document-split-menu { position:fixed; z-index:2000; display:flex; flex-direction:column;
   min-width:210px; max-width:calc(100vw - 12px); max-height:calc(100vh - 12px); overflow:auto;
   padding:4px; background:var(--surface); color:var(--text); border:1px solid var(--border);
   border-radius:5px; box-shadow:0 8px 24px rgba(0,0,0,.25); }
 #document-split-menu button { text-align:left; color:inherit; background:transparent; padding:8px 10px;
-  border:0; border-radius:3px; cursor:pointer; font:12px 'JetBrains Mono',monospace; }
+  border:0; border-radius:3px; cursor:pointer; font-family:var(--ui-font); font-size:var(--ui-font-size); }
 #document-split-menu button:hover,#document-split-menu button:focus-visible { background:var(--border); }
 #document-split-menu button:disabled { opacity:.45; cursor:default; }
 #document-split-drag-label { position:fixed; pointer-events:none; z-index:2001; padding:5px 9px;
@@ -1712,7 +1712,7 @@
         <div><h3>Leaf</h3><p>A Markdown Editor</p></div>
       </div>
       <div class="settings-about-metadata">
-        <span>Version</span><strong id="about-current-version">v1.12.0-lgg.1</strong>
+        <span>Version</span><strong id="about-current-version">v1.12.1-lgg.1</strong>
         <span>Edition</span><strong id="about-install-type">Web browser</strong>
       </div>
       <h4 class="settings-mini-heading settings-mini-divider">Repositories</h4>
@@ -1745,7 +1745,7 @@
     <p class="about-credit">Vibe coded by <a href="https://github.com/uncle-jasper" target="_blank" rel="noopener noreferrer">Dan</a> · <a href="https://github.com/uncle-jasper/leaf" target="_blank" rel="noopener noreferrer">original repository</a></p>
     <p class="about-credit">updated by <a href="https://github.com/lgg" target="_blank" rel="noopener noreferrer">lgg</a> · <a href="https://github.com/lgg/leaf" target="_blank" rel="noopener noreferrer">fork repository</a></p>
     <p class="about-copy">© 2026</p>
-    <p class="about-version" id="about-dialog-version">v1.12.0-lgg.1</p>
+    <p class="about-version" id="about-dialog-version">v1.12.1-lgg.1</p>
     <p class="about-dialog-edition" id="about-dialog-install-type">Web browser</p>
     <div class="about-dialog-links">
       <a href="https://github.com/lgg/leaf/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
@@ -1763,7 +1763,7 @@
 <script>
 const README_CONTENT = `# Leaf — distraction-free Markdown editor
 
-**Fork version: v1.12.0-lgg.1** · Based on [uncle-jasper/leaf](https://github.com/uncle-jasper/leaf) v1.7 · Maintained by [lgg](https://github.com/lgg).
+**Fork version: v1.12.1-lgg.1** · Based on [uncle-jasper/leaf](https://github.com/uncle-jasper/leaf) v1.7 · Maintained by [lgg](https://github.com/lgg).
 
 Leaf is a focused, offline-capable Markdown and plain-text editor. It runs as a lightweight, single HTML file in a browser, installs as a PWA on phones, and has an **independent Tauri v2 desktop edition** that can edit real files on disk. No account, sync server, analytics or unnecessary background process.
 
@@ -2342,12 +2342,14 @@ let fileHandle = null;
 
 // File writes can await a picker. Complete the save for the ORIGINAL document,
 // not whichever tab happens to be active when the promise resolves.
-function finishDocumentSave(tabId, savedText, handle, filename) {
+function finishDocumentSave(tabId, savedText, handle, filename, originatingTab = null) {
   const tab = tabs.find(item => item.id === tabId);
-  if (!tab) return;
+  if (!tab || (originatingTab && tab !== originatingTab)) return;
+  tab.webOpened = true;
   tab.handle = handle;
   tab.name = filename;
   if (tabId === activeTabId) {
+    tab.content=editor.value;
     fileHandle = handle;
     document.getElementById('filename-input').value = filename;
     if (editor.value === savedText) {
@@ -2367,6 +2369,8 @@ function finishDocumentSave(tabId, savedText, handle, filename) {
 
 async function saveFile() {
   if (window.leafDesktop) return window.leafDesktop.save();
+  const originatingTab=getActiveTab();
+  if(!originatingTab||originatingTab.readonly)return false;
   const tabId = activeTabId;
   const filename = document.getElementById('filename-input').value || 'untitled.txt';
   const contents = editor.value;
@@ -2378,11 +2382,13 @@ async function saveFile() {
       const writable = await previousHandle.createWritable();
       await writable.write(blob);
       await writable.close();
-      finishDocumentSave(tabId, contents, previousHandle, previousHandle.name || filename);
+      finishDocumentSave(tabId, contents, previousHandle, previousHandle.name || filename, originatingTab);
       return true;
     } catch (error) {
       // Lost file permission; fall back to Save As.
-      if (tabId === activeTabId) fileHandle = null;
+      if(!tabs.includes(originatingTab))return false;
+      if(originatingTab.handle===previousHandle)originatingTab.handle=null;
+      if (getActiveTab()===originatingTab && fileHandle===previousHandle) fileHandle = null;
     }
   }
 
@@ -2395,7 +2401,7 @@ async function saveFile() {
       const writable = await handle.createWritable();
       await writable.write(blob);
       await writable.close();
-      finishDocumentSave(tabId, contents, handle, handle.name || filename);
+      finishDocumentSave(tabId, contents, handle, handle.name || filename, originatingTab);
       return true;
     } catch (error) {
       // Cancelling Save As is not equivalent to saving the document.
@@ -2409,40 +2415,37 @@ async function saveFile() {
   link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(objectUrl), 3000);
-  finishDocumentSave(tabId, contents, null, filename);
+  finishDocumentSave(tabId, contents, null, filename, originatingTab);
   return true;
 }
 
 // When opening a file, try to get a file handle so we can save back to it
+function showWebDocument(name,text,handle){
+  const active=getActiveTab();
+  // Never reuse an empty file, readonly help, or a dirty blank draft.
+  if(!active||active.readonly||active.handle||active.webOpened||active.name!=='untitled.txt'||isDirty||editor.value!=='')newTab();
+  const tab=getActiveTab();
+  tab.name=name;tab.content=text;tab.handle=handle;tab.dirty=false;tab.readonly=false;tab.webOpened=true;
+  editor.value=text;editor.readOnly=false;
+  documentSplitPositions.delete(tab.id);
+  restoreDocumentSplitPosition(editor,null);
+  document.getElementById('filename-input').value=name;
+  fileHandle=handle;seedMilestones(text.trim()?text.trim().split(/\s+/).length:0);
+  markClean();updateStats();updateCursor();updateSelection();
+  if(currentMode!=='write')renderPreview();
+  renderTabs();
+}
 async function openFileWithHandle() {
-  if ('showOpenFilePicker' in window) {
-    try {
-      const [handle] = await window.showOpenFilePicker({
-        types: [{ description: 'Text files', accept: { 'text/plain': ['.txt', '.md'] } }]
+  if('showOpenFilePicker' in window){
+    try{
+      const [handle]=await window.showOpenFilePicker({
+        types:[{description:'Text files',accept:{'text/plain':['.txt','.md']}}]
       });
-      if (editor.value.trim() !== '') {
-        saveActiveTabState();
-        const fresh = { id: nextTabId++, name: '', content: '', handle: null, dirty: false };
-        tabs.push(fresh);
-        activeTabId = fresh.id;
-        shownMilestones.clear();
-      }
-      fileHandle = handle;
-      const file = await handle.getFile();
-      document.getElementById('filename-input').value = file.name;
-      const text = await file.text();
-      editor.value = text;
-      const seedWords = text.trim() === '' ? 0 : text.trim().split(/\s+/).length;
-      seedMilestones(seedWords);
-      updateStats();
-      markClean();
-      if (currentMode !== 'write') renderPreview();
-      renderTabs();
+      // Finish all asynchronous reads before selecting or mutating a tab.
+      const file=await handle.getFile(),text=await file.text();
+      showWebDocument(file.name,text,handle);
       return true;
-    } catch(e) {
-      if (e.name === 'AbortError') return true;
-      return false;
-    }
+    }catch(e){if(e.name==='AbortError')return true;return false;}
   }
   return false;
 }
@@ -2597,37 +2600,7 @@ document.getElementById('file-open').addEventListener('change', e => {
   const file = e.target.files[0];
   if (!file) return;
   const reader = new FileReader();
-  reader.onload = ev => {
-    const text = ev.target.result;
-    const seedWords = text.trim() === '' ? 0 : text.trim().split(/\s+/).length;
-    if (editor.value.trim() !== '') {
-      saveActiveTabState();
-      const tab = { id: nextTabId++, name: file.name, content: text, handle: null, dirty: false };
-      tabs.push(tab);
-      activeTabId = tab.id;
-      shownMilestones.clear();
-      editor.value = text;
-      document.getElementById('filename-input').value = file.name;
-      fileHandle = null;
-      isDirty = false;
-      lastSavedContent = text;
-      seedMilestones(seedWords);
-      updateStats();
-      markClean();
-      if (currentMode !== 'write') renderPreview();
-      renderTabs();
-    } else {
-      fileHandle = null;
-      editor.value = text;
-      document.getElementById('filename-input').value = file.name;
-      seedMilestones(seedWords);
-      updateStats();
-      markClean();
-      if (currentMode !== 'write') renderPreview();
-      const tab = getActiveTab();
-      if (tab) { tab.name = file.name; tab.content = text; tab.handle = null; tab.dirty = false; renderTabs(); }
-    }
-  };
+  reader.onload = ev => showWebDocument(file.name,ev.target.result,null);
   reader.readAsText(file);
   e.target.value = '';
 });
@@ -3499,14 +3472,20 @@ function captureDocumentSplitPosition(node){
   return {start:node.selectionStart,end:node.selectionEnd,direction:node.selectionDirection,scroll:node.scrollTop,left:node.scrollLeft};
 }
 function restoreDocumentSplitPosition(node,position){
-  if(!position)return;
+  position=position||{start:0,end:0,direction:'none',scroll:0,left:0};
   node.setSelectionRange(position.start,position.end,position.direction||'none');
   node.scrollTop=position.scroll;node.scrollLeft=position.left;
 }
 function rememberDocumentSplitPosition(){
-  if(getActiveTab())documentSplitPositions.set(activeTabId,captureDocumentSplitPosition(editor));
+  if(getActiveTab()&&currentMode!=='preview')documentSplitPositions.set(activeTabId,captureDocumentSplitPosition(editor));
+}
+function resetDocumentSplitWorkspace(){
+  documentSplitIds=[];documentSplitWeights=[];documentSplitLastActive=null;documentSplitPositions.clear();
+  documentSplitMirrors.forEach(m=>m.pane.remove());documentSplitMirrors.clear();
+  closeDocumentSplitMenu();if(documentSplitDrag)stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);
 }
 function resetDocumentSplitWeights(){documentSplitWeights=documentSplitIds.map(()=>1);}
+function documentSplitWeightScale(){return documentSplitWeights.reduce((a,b)=>a+b,0)/Math.max(1,documentSplitMain.clientWidth-7*(documentSplitIds.length-1));}
 function reconcileDocumentSplitLayout(){
   const oldLength=documentSplitIds.length;
   documentSplitIds=reconcileDocumentSplits(documentSplitIds,tabs.map(t=>t.id),activeTabId,documentSplitLastActive);
@@ -3532,7 +3511,8 @@ function makeDocumentSplitDivider(index){
   divider.addEventListener('keydown',event=>{
     if(!['ArrowLeft','ArrowRight'].includes(event.key))return;
     event.preventDefault();
-    documentSplitWeights=resizeDocumentSplitWeights(documentSplitWeights,index,event.key==='ArrowLeft'?-.08:.08,.2);
+    const scale=documentSplitWeightScale();
+    documentSplitWeights=resizeDocumentSplitWeights(documentSplitWeights,index,(event.key==='ArrowLeft'?-16:16)*scale,100*scale);
     updateDocumentSplitWidths();
   });
   divider.addEventListener('pointerdown',event=>{
@@ -3544,7 +3524,8 @@ function makeDocumentSplitDivider(index){
     divider.setPointerCapture(id);divider.classList.add('resizing');
     const move=e=>{
       if(e.pointerId!==id)return;
-      documentSplitWeights=resizeDocumentSplitWeights(original,index,(e.clientX-initialX)*scale,Math.min(.4,100*scale));
+      if(!divider.isConnected||original.length!==documentSplitIds.length)return;
+      documentSplitWeights=resizeDocumentSplitWeights(original,index,(e.clientX-initialX)*scale,100*scale);
       updateDocumentSplitWidths();
     };
     const stop=e=>{
@@ -3586,18 +3567,20 @@ function makeDocumentSplitMirror(id){
   // Activating a visible document transfers its selection and scrolling before editing.
   node.readOnly=true;node.spellcheck=false;
   let pointerSelecting=false;
-  node.addEventListener('pointerdown',()=>{pointerSelecting=true;});
+  node.addEventListener('pointerdown',event=>{pointerSelecting=event.button===0;});
   node.addEventListener('pointercancel',()=>{pointerSelecting=false;});
   node.addEventListener('blur',()=>{pointerSelecting=false;});
   node.addEventListener('focus',()=>{if(!pointerSelecting)activateDocumentSplitMirror(id,node);});
   node.addEventListener('click',()=>{pointerSelecting=false;activateDocumentSplitMirror(id,node);});
   node.addEventListener('keydown',event=>{if(event.key!=='Tab'&&event.key!=='Escape')activateDocumentSplitMirror(id,node);});
+  node.addEventListener('pointerup',()=>{if(pointerSelecting){pointerSelecting=false;activateDocumentSplitMirror(id,node);}});
   node.addEventListener('scroll',()=>{if(id!==activeTabId&&node.isConnected)documentSplitPositions.set(id,captureDocumentSplitPosition(node));},{passive:true});
   pane.append(header,node);return {pane,header,node};
 }
 function renderDocumentSplits(){
   reconcileDocumentSplitLayout();
   const visible=documentSplitsVisible();
+  if(!splitLayoutAvailable()){closeDocumentSplitMenu();if(documentSplitDrag)stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);}
   documentSplitMain.classList.toggle('document-splits',visible);
   for(const name of document.querySelectorAll('#tab-list .tab-name')){
     name.classList.toggle('document-split-draggable',splitLayoutAvailable());
@@ -3608,7 +3591,10 @@ function renderDocumentSplits(){
   documentSplitHeader.hidden=!visible;
   if(visible&&getActiveTab())updateDocumentSplitHeader(documentSplitHeader,getActiveTab(),isDirty);
   for(const [id,mirror] of documentSplitMirrors){
-    if(!visible||id===activeTabId||!documentSplitIds.includes(id)){mirror.pane.remove();documentSplitMirrors.delete(id);}
+    if(!visible||id===activeTabId||!documentSplitIds.includes(id)){
+      if(id!==activeTabId&&tabs.some(t=>t.id===id))documentSplitPositions.set(id,captureDocumentSplitPosition(mirror.node));
+      mirror.pane.remove();documentSplitMirrors.delete(id);
+    }
   }
   if(!visible){
     documentSplitScroll.style.order='';documentSplitScroll.style.flexGrow='';
@@ -3661,6 +3647,7 @@ function exitDocumentSplits(){documentSplitIds=[activeTabId];resetDocumentSplitW
 function moveDocumentSplit(id,target,edge){
   if(!splitLayoutAvailable()||!tabs.some(t=>t.id===id))return;
   reconcileDocumentSplitLayout();
+  if(!documentSplitIds.includes(target)||target===id)return;
   const next=placeDocumentSplit(documentSplitIds,id,target,edge);
   const changed=next.length!==documentSplitIds.length;documentSplitIds=next;
   if(changed)resetDocumentSplitWeights();
@@ -3670,7 +3657,7 @@ function moveDocumentSplit(id,target,edge){
 }
 function closeDocumentSplitMenu(){if(documentSplitMenu)documentSplitMenu.remove();documentSplitMenu=null;}
 function showDocumentSplitMenu(id,x,y,anchor){
-  if(!splitLayoutAvailable())return;
+  if(!splitLayoutAvailable()||!tabs.some(t=>t.id===id))return;
   reconcileDocumentSplitLayout();closeDocumentSplitMenu();
   const menu=document.createElement('div');menu.id='document-split-menu';menu.setAttribute('role','menu');documentSplitMenu=menu;
   function item(label,action,disabled=false){
@@ -3692,11 +3679,11 @@ function showDocumentSplitMenu(id,x,y,anchor){
   menu.style.left=Math.max(6,Math.min(x,innerWidth-rect.width-6))+'px';menu.style.top=Math.max(6,Math.min(y,innerHeight-rect.height-6))+'px';
   const enabled=()=>Array.from(menu.querySelectorAll('button:not(:disabled)'));
   menu.addEventListener('keydown',event=>{
-    if(event.key==='Escape'||event.key==='Tab'){event.preventDefault();closeDocumentSplitMenu();if(anchor?.isConnected)anchor.focus();return;}
+    if(event.key==='Escape'||event.key==='Tab'){event.preventDefault();event.stopPropagation();closeDocumentSplitMenu();if(anchor?.isConnected)anchor.focus();return;}
     const buttons=enabled();if(!buttons.length)return;
     const index=buttons.indexOf(document.activeElement);
     if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){
-      event.preventDefault();buttons[event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length].focus();
+      event.preventDefault();event.stopPropagation();buttons[event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length].focus();
     }
   });
   enabled()[0]?.focus();
@@ -3706,7 +3693,7 @@ function clearDocumentSplitDropTarget(){
 }
 function documentSplitDropTarget(x,y,source){
   const pane=document.elementFromPoint(x,y)?.closest('[data-document-split-target]');
-  if(!pane||!documentSplitMain.contains(pane))return null;
+  if(!splitLayoutAvailable()||currentMode!=='write'||!pane||!documentSplitMain.contains(pane))return null;
   const target=Number(pane.dataset.documentSplitTarget);
   if(target===source||!documentSplitIds.includes(target))return null;
   const rect=pane.getBoundingClientRect();let edge=null;
@@ -3720,6 +3707,7 @@ function stopDocumentSplitDrag(event,cancel=false){
   const drag=documentSplitDrag;
   if(!drag||event.pointerId!==drag.pointer)return;
   documentSplitDrag=null;if(!drag.started)return;
+  if(drag.node?.hasPointerCapture?.(drag.pointer))drag.node.releasePointerCapture(drag.pointer);
   drag.ghost?.remove();clearDocumentSplitDropTarget();documentSplitSuppressClick=Date.now()+250;
   if(!cancel){const drop=documentSplitDropTarget(event.clientX,event.clientY,drag.id);if(drop)moveDocumentSplit(drag.id,drop.target,drop.edge);}
 }
@@ -3736,14 +3724,19 @@ function bindDocumentSplitTitle(node,getId){
   });
   node.addEventListener('pointerdown',event=>{
     if(event.button!==0||!event.isPrimary||!splitLayoutAvailable()||currentMode!=='write')return;
-    closeDocumentSplitMenu();documentSplitDrag={id:getId(),pointer:event.pointerId,x:event.clientX,y:event.clientY,started:false,ghost:null};
+    if(documentSplitDrag)stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);
+    closeDocumentSplitMenu();documentSplitDrag={id:getId(),node,pointer:event.pointerId,x:event.clientX,y:event.clientY,started:false,ghost:null};
   });
+  node.addEventListener('lostpointercapture',event=>stopDocumentSplitDrag(event,true));
 }
 window.addEventListener('pointermove',event=>{
   const drag=documentSplitDrag;if(!drag||drag.pointer!==event.pointerId)return;
   if(!drag.started&&Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<6)return;
   if(!drag.started){
-    drag.started=true;const ghost=document.createElement('div');ghost.id='document-split-drag-label';
+    if(!drag.node.isConnected){stopDocumentSplitDrag(event,true);return;}
+    drag.started=true;
+    try{drag.node.setPointerCapture(event.pointerId);}catch(_){stopDocumentSplitDrag(event,true);return;}
+    const ghost=document.createElement('div');ghost.id='document-split-drag-label';
     const tab=tabs.find(t=>t.id===drag.id);ghost.textContent=tab?.label||tab?.name||'Document';document.body.appendChild(ghost);drag.ghost=ghost;
   }
   event.preventDefault();drag.ghost.style.left=(event.clientX+12)+'px';drag.ghost.style.top=(event.clientY+12)+'px';
@@ -3752,52 +3745,49 @@ window.addEventListener('pointermove',event=>{
 },{passive:false});
 window.addEventListener('pointerup',event=>stopDocumentSplitDrag(event));
 window.addEventListener('pointercancel',event=>stopDocumentSplitDrag(event,true));
+window.addEventListener('keydown',event=>{if(event.key==='Escape'&&documentSplitDrag){event.preventDefault();event.stopPropagation();stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);}},true);
 window.addEventListener('blur',()=>{closeDocumentSplitMenu();if(documentSplitDrag)stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);});
 document.addEventListener('pointerdown',event=>{if(documentSplitMenu&&!documentSplitMenu.contains(event.target))closeDocumentSplitMenu();},true);
-window.addEventListener('resize',()=>{closeDocumentSplitMenu();renderDocumentSplits();});
+window.addEventListener('resize',()=>{closeDocumentSplitMenu();if(documentSplitDrag)stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);renderDocumentSplits();});
 
 
 function renderTabs() {
   renderDocumentSplits();
-  const list = document.getElementById('tab-list');
-  list.innerHTML = '';
-  tabs.forEach(tab => {
-    const el = document.createElement('div');
-    el.className = 'tab' + (tab.id === activeTabId ? ' active' : '') + (tab.dirty ? ' dirty' : '');
-    el.dataset.id = tab.id;
-
-    const name = document.createElement('span');
-    name.className   = 'tab-name' + (justWriteActive && tab.id === justWriteTabId ? ' just-write-tab' : '');
-    name.textContent = tab.label || tab.name;
-    name.title       = tab.label || tab.name;
-    name.tabIndex=0;
-    name.setAttribute('role','button');
-    name.setAttribute('aria-haspopup','menu');
+  const list=document.getElementById('tab-list');
+  const existing=new Map(Array.from(list.children,node=>[Number(node.dataset.id),node]));
+  tabs.forEach((tab,index)=>{
+    let el=existing.get(tab.id);
+    if(!el){
+      el=document.createElement('div');el.dataset.id=tab.id;
+      const name=document.createElement('span');
+      name.tabIndex=0;name.setAttribute('role','button');name.setAttribute('aria-haspopup','menu');
+      bindDocumentSplitTitle(name,()=>Number(el.dataset.id));
+      name.addEventListener('dblclick',event=>{
+        event.stopPropagation();
+        const current=tabs.find(t=>t.id===Number(el.dataset.id));
+        if(!current)return;
+        const proposed=prompt('Label for this Leaf tab (leave empty to use filename):',current.label||current.name);
+        if(proposed===null)return;
+        current.label=proposed.trim();renderTabs();scheduleWorkspaceSave();
+      });
+      const close=document.createElement('span');close.className='tab-close';close.textContent='×';close.title='Close tab';
+      close.addEventListener('click',e=>{e.stopPropagation();closeTab(Number(el.dataset.id));});
+      el.appendChild(name);el.appendChild(close);
+      el.addEventListener('click',()=>{if(Date.now()>=documentSplitSuppressClick)switchTab(Number(el.dataset.id));});
+    }
+    existing.delete(tab.id);
+    el.className='tab'+(tab.id===activeTabId?' active':'')+(tab.dirty?' dirty':'');
+    const name=el.firstElementChild;
+    name.className='tab-name'+(justWriteActive&&tab.id===justWriteTabId?' just-write-tab':'');
+    const label=tab.label||tab.name;
+    if(name.textContent!==label)name.textContent=label;
+    name.title=label;
     name.classList.toggle('document-split-draggable',splitLayoutAvailable());
     name.classList.toggle('document-split-visible',documentSplitsVisible()&&documentSplitIds.includes(tab.id));
-    bindDocumentSplitTitle(name,()=>tab.id);
-    name.addEventListener('dblclick', event => {
-      event.stopPropagation();
-      const proposed = prompt('Label for this Leaf tab (leave empty to use filename):', tab.label || tab.name);
-      if (proposed === null) return;
-      tab.label = proposed.trim();
-      renderTabs();
-      scheduleWorkspaceSave();
-    });
-
-    const close = document.createElement('span');
-    close.className   = 'tab-close';
-    close.textContent = '×';
-    close.title       = 'Close tab';
-    close.addEventListener('click', e => { e.stopPropagation(); closeTab(tab.id); });
-
-    el.appendChild(name);
-    el.appendChild(close);
-    el.addEventListener('click',()=>{if(Date.now()>=documentSplitSuppressClick)switchTab(tab.id);});
-    list.appendChild(el);
+    if(list.children[index]!==el)list.insertBefore(el,list.children[index]||null);
   });
-  syncDocumentTitles();
-  renderMobileDocuments();
+  for(const node of existing.values())node.remove();
+  syncDocumentTitles();renderMobileDocuments();
 }
 
 function syncDocumentTitles() {
@@ -3848,7 +3838,7 @@ function saveActiveTabState() {
 
 function switchTab(id) {
   if(!tabs.some(tab=>tab.id===id))return;
-  if(id===activeTabId){renderTabs();editor.focus();return;}
+  if(id===activeTabId){renderTabs();if(currentMode!=='preview')editor.focus();return;}
   saveActiveTabState();
   activeTabId = id;
   const tab   = getActiveTab();
@@ -3864,7 +3854,7 @@ function switchTab(id) {
   if (currentMode !== 'write') renderPreview();
   renderTabs();
   scheduleWorkspaceSave();
-  editor.focus();
+  if(currentMode!=='preview')editor.focus();
   restoreDocumentSplitPosition(editor,documentSplitPositions.get(id));
   updateCursor();
   updateSelection();
@@ -3940,6 +3930,8 @@ async function closeTab(id) {
   }
   renderTabs();
   scheduleWorkspaceSave();
+  if(currentMode!=='preview')editor.focus();
+  updateCursor();updateSelection();
 }
 
 document.getElementById('btn-new-tab').addEventListener('click', newTab);
@@ -3970,9 +3962,9 @@ function workspaceSnapshot() {
   return {
     version: 2,
     activeTabId,
-    tabs: tabs.map(({ id, name, label, browserTitle, content, dirty, readonly }) => ({
+    tabs: tabs.map(({ id, name, label, browserTitle, content, dirty, readonly, webOpened }) => ({
       id, name, label: label || '', browserTitle: browserTitle || '',
-      content, dirty: Boolean(dirty), readonly: Boolean(readonly)
+      content, dirty: Boolean(dirty), readonly: Boolean(readonly), webOpened: Boolean(webOpened)
     }))
   };
 }
@@ -4054,10 +4046,11 @@ function restoreWorkspace(backupRaw = null) {
       return true;
     });
     if (stored.length === 0) return false;
+    if(typeof resetDocumentSplitWorkspace==='function')resetDocumentSplitWorkspace();
     tabs = stored.map(tab => ({
       id: tab.id, name: tab.name, label: tab.label || '',
       browserTitle: tab.browserTitle || '', content: tab.content,
-      handle: null, dirty: Boolean(tab.dirty), readonly: Boolean(tab.readonly)
+      handle: null, dirty: Boolean(tab.dirty), readonly: Boolean(tab.readonly), webOpened: Boolean(tab.webOpened)
     }));
     activeTabId = tabs.some(tab => tab.id === data.activeTabId)
       ? data.activeTabId : tabs[0].id;
@@ -4172,6 +4165,7 @@ function noteEditorEdit() {
 function markClean() {
   isDirty = false;
   lastSavedContent = editor.value;
+  const tab=getActiveTab();if(tab){tab.dirty=false;tab.content=editor.value;}
   scheduleWorkspaceSave();
 }
 

@@ -175,12 +175,12 @@
     }
   }
 
-  async function save(saveAs) {
-    const tab = current();
-    if (!tab || tab.readonly) return false;
+  async function save(saveAs, tab) {
+    if (!tab || tab.readonly || !tabs.includes(tab)) return false;
+    if (tab === current()) saveActiveTabState();
     const tabId = tab.id;
-    const contents = editor.value;
-    const suggestedName = document.getElementById('filename-input').value || 'untitled.md';
+    const contents = tab.content;
+    const suggestedName = tab.name || 'untitled.md';
     try {
       const doc = await invoke('desktop_save', {
         path: tab.nativePath || null,
@@ -192,7 +192,7 @@
       });
       if (!doc) return false; // cancelled OS dialog
       const updatedTab = tabs.find(item => item.id === tabId);
-      if (!updatedTab) return false;
+      if (updatedTab !== tab) return false;
       updatedTab.nativePath = doc.path;
       updatedTab.nativeRev = doc.revision;
       updatedTab.nativeEol = doc.lineEnding || 'lf';
@@ -214,9 +214,11 @@
 
   // Native Save and Save As may wait for OS dialogs or filesystem writes.
   // Serialize requests to avoid two overlapping saves with the same revision.
-  // A queued request captures the latest editor state when it actually starts.
+  // Bind each queued operation to the originating document; use its latest revision
+  // when the write starts, never the document that happens to be focused then.
   function queuedSave(saveAs) {
-    const operation = saveQueue.catch(() => {}).then(() => save(saveAs));
+    const tab = current();
+    const operation = saveQueue.catch(() => {}).then(() => save(saveAs, tab));
     saveQueue = operation.catch(() => {});
     return operation;
   }
@@ -342,6 +344,7 @@
           copy.id = restored.length + 1;
           restored.push(copy);
         }
+        resetDocumentSplitWorkspace();
         tabs = restored;
         const selected = Math.min(data.activeIndex || 0, data.tabs.length - 1);
         activeTabId = restored[selected].id;

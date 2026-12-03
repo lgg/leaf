@@ -19,6 +19,7 @@ jobs:
       github.repository == 'lgg/leaf' &&
       github.event.workflow_run.head_repository.full_name == 'lgg/leaf' &&
       github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_sha == github.sha &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.conclusion == 'success'
     runs-on: [self-hosted, leaf-runner-ci]
@@ -104,7 +105,7 @@ jobs:
 
       - name: Verify Windows portable and installer payload and write SHA256SUMS
         env:
-          EXPECTED_TAG: v1.12.0-lgg.1-windows-rc.1
+          EXPECTED_TAG: v1.12.1-lgg.1-windows-rc.1
         run: |
           $ErrorActionPreference = 'Stop'
           $portable = @(Get-ChildItem 'release-input/portable' -File)
@@ -157,7 +158,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PRODUCER_SHA: ${{ github.event.workflow_run.head_sha }}
-          TAG_NAME: v1.12.0-lgg.1-windows-rc.1
+          TAG_NAME: v1.12.1-lgg.1-windows-rc.1
         run: |
           $ErrorActionPreference = 'Stop'
           $headers = @{Authorization="Bearer $env:GH_TOKEN"; Accept='application/vnd.github+json'; 'X-GitHub-Api-Version'='2022-11-28'}
@@ -203,7 +204,7 @@ jobs:
           - Leaf-Windows-10-11-x64-Setup.exe — user-scoped graphical installer using built-in Windows/.NET, with Start menu shortcut and Apps & features uninstall. No administrator access required.
           - SHA256SUMS.txt — SHA-256 hashes for both assets.
 
-          Changes in this release: open up to four side-by-side text documents; drag tab titles to move or swap views, drag dividers to resize, and right-click titles to open, move, remove or exit split view. Existing Markdown preview, native file recovery and verified Windows update packaging are retained.
+          Changes in this release: audited four-pane document split view, corrected document-bound save queue, protected dirty and empty files, stabilized tab focus and drag cancellation, and improved resize bounds. Markdown preview and verified update packaging remain intact.
 
           Windows 10/11 require Microsoft Edge WebView2 Runtime. Both builds are unsigned; Microsoft SmartScreen may show a warning. This release is a **prerelease**, not a claim that manual GUI acceptance has passed. Known limitations: installer does not register default .md/.txt file associations; no signed automatic updater. Only open files you trust.
 

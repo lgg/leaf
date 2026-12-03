@@ -607,14 +607,14 @@ test('valid custom HEX input saves the choice; invalid input does not', () => {
 
 test('GitHub Pages service worker prefers fresh HTML and keeps an offline fallback', () => {
   const sw=fs.readFileSync(path.join(__dirname,'..','sw.js'),'utf8');
-  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v19'"));
+  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v20'"));
   assert.ok(sw.includes("request.mode === 'navigate'"));
   assert.ok(sw.includes("fetch(request).then(response"));
   assert.ok(sw.includes("caches.match('./editor.html')"));
 });
 
 test('fork version matches README, changelog and visible About version', () => {
-  const version='1.12.0-lgg.1';
+  const version='1.12.1-lgg.1';
   const readme=fs.readFileSync(path.join(__dirname,'..','README.md'),'utf8').replace(/\r\n/g, '\n');
   const changelog=fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8');
   assert.ok(html.includes('id="about-current-version">v'+version+'</strong>'));
@@ -1280,4 +1280,46 @@ test('split controller activates the real editor, preserves drafts and cursor, a
   assert.equal(harness.state().mirrors.size,0);
   assert.equal(documents[3].content,'unsaved fourth');
   assert.equal(documents.length,5);
+});
+
+test('split position resets when a document has no saved cursor and hidden views preserve selection', () => {
+  const source=between('function captureDocumentSplitPosition(', 'function rememberDocumentSplitPosition(');
+  const {restoreDocumentSplitPosition}=new Function(source+';return {restoreDocumentSplitPosition};')();
+  const node={scrollTop:99,scrollLeft:10,setSelectionRange(a,b,d){this.selection=[a,b,d]}};
+  restoreDocumentSplitPosition(node,null);
+  assert.deepEqual(node.selection,[0,0,'none']);
+  assert.equal(node.scrollTop,0);
+  assert.equal(node.scrollLeft,0);
+});
+test('web open never reuses a dirty blank, a real file or readonly help', () => {
+  const code=between('function showWebDocument(', 'async function openFileWithHandle(');
+  for(const props of [{dirty:true},{handle:{}},{readonly:true},{content:'   '},{webOpened:true},{name:'named-empty.md'},{}]){
+    const first={id:1,name:props.name||'untitled.txt',content:props.content||'',dirty:!!props.dirty,handle:props.handle||null,readonly:!!props.readonly,webOpened:!!props.webOpened};
+    const docs=[first],editor={value:first.content},filename={value:first.name};
+    const fn=new Function('tabs','editor','filename',
+      "let active=tabs[0],isDirty=active.dirty,fileHandle=active.handle,currentMode='write';"+
+      "const documentSplitPositions=new Map();const document={getElementById:()=>filename};"+
+      "function getActiveTab(){return active}function newTab(){active={id:2};tabs.push(active)}"+
+      "function restoreDocumentSplitPosition(){}function seedMilestones(){}function markClean(){isDirty=false}"+
+      "function updateStats(){}function updateCursor(){}function updateSelection(){}function renderTabs(){}"+
+      code+";return showWebDocument;")(docs,editor,filename);
+    fn('opened.md','new text',null);
+    const protectedDoc=!!(props.dirty||props.handle||props.readonly||props.content||props.webOpened||props.name);
+    assert.equal(docs.length,protectedDoc?2:1);
+    if(protectedDoc)assert.equal(first.name,props.name||'untitled.txt');
+    assert.equal(docs[docs.length-1].content,'new text');
+    assert.equal(editor.readOnly,false);
+  }
+});
+
+test('late save completion cannot mark a recovered tab with a reused ID as saved', () => {
+  const code=between('function finishDocumentSave(', 'async function saveFile()');
+  const original={id:1,name:'original.md',content:'original',dirty:true};
+  const recovered={id:1,name:'recovered.md',content:'recovered',dirty:true};
+  const finish=new Function('tabs',
+    "let activeTabId=1;"+code+";return finishDocumentSave;")([recovered]);
+  finish(1,'original',null,'original.md',original);
+  assert.equal(recovered.name,'recovered.md');
+  assert.equal(recovered.dirty,true);
+  assert.equal(recovered.content,'recovered');
 });

@@ -1,5 +1,11 @@
 # Leaf — fork changelog
 
+## v1.12.1-lgg.1 — 2026-12-03 (Split view audit and save isolation)
+
+- Bind queued native saves to their originating document even when focus moves to another pane; protect empty, dirty, and read-only documents when opening files.
+- Keep tab elements stable for double-click labels and keyboard focus; preserve inactive pane selection across layout changes, reset stale layout on recovery, and clear drag state on cancellation or resize.
+- Enforce consistent minimum pane widths for pointer and keyboard resizing, use theme typography, preserve dirty indicators, and reject stale Windows release producers.
+
 ## v1.12.0-lgg.1 — 2026-12-03 (Document split views)
 
 - Open up to four text documents side by side, resize neighboring views and drag tab/pane titles to add, move or swap documents.
