@@ -10,6 +10,7 @@
   let sessionFirstEditAt = 0;
   let pendingSession = Promise.resolve();
   let saveQueue = Promise.resolve();
+  let nativeOpenPending=false;
   let closing = false;
   let updateApproved = false;
   let sessionRecoveryBlocked = false;
@@ -205,14 +206,19 @@
 
   async function open() {
     if(closing||restoring)return false;
+    if(nativeOpenPending||tabs.some(tab=>tab.nativeSavePending||tab.nativeWriteInProgress)){
+      workspaceNotice('A file operation is in progress. Retry opening after it finishes.');
+      return false;
+    }
+    nativeOpenPending=true;
     try {
       const doc = await invoke('desktop_open_dialog');
       if (doc&&!closing) showDocument(doc);
-      return !!doc;
+      return !!doc&&!closing;
     } catch (error) {
       alert('Could not open file: ' + safeError(error));
       return false;
-    }
+    }finally{nativeOpenPending=false;}
   }
 
   async function exportZip() {
@@ -305,6 +311,10 @@
   // when the write starts, never the document that happens to be focused then.
   function queuedSave(saveAs) {
     if(closing||restoring)return Promise.resolve(false);
+    if(nativeOpenPending){
+      workspaceNotice('A file is being opened. Retry saving after it finishes.');
+      return Promise.resolve(false);
+    }
     const tab = current();
     if(!tab||tab.readonly)return Promise.resolve(false);
     // Reserve identity at enqueue time, including while another tab is saving.
@@ -706,15 +716,23 @@
       if (event.payload.type !== 'drop') return;
       if(startupRestore)await startupRestore;
       if(closing)return;
-      for (const path of event.payload.paths || []) {
-        if (!/\.(md|txt)$/i.test(path)) continue;
-        try {
-          const doc = await invoke('desktop_open_path', {path});
-          if(!closing)showDocument(doc);
-        } catch (error) {
-          alert('Could not open dropped file: ' + safeError(error));
-        }
+      if(nativeOpenPending||tabs.some(tab=>tab.nativeSavePending||tab.nativeWriteInProgress)){
+        workspaceNotice('A file operation is in progress. Drop the files again after it finishes.');
+        return;
       }
+      nativeOpenPending=true;
+      try{
+        for (const path of event.payload.paths || []) {
+          if(closing)break;
+          if (!/\.(md|txt)$/i.test(path)) continue;
+          try {
+            const doc = await invoke('desktop_open_path', {path});
+            if(!closing)showDocument(doc);
+          } catch (error) {
+            alert('Could not open dropped file: ' + safeError(error));
+          }
+        }
+      }finally{nativeOpenPending=false;}
     }).catch(() => {});
   }
 
