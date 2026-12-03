@@ -37,6 +37,7 @@ jobs:
             command -v "$tool" >/dev/null || { echo "::error::Missing preinstalled $tool; no installation attempted"; exit 1; }
           done
           pkg-config --exists webkit2gtk-4.1 || { echo "::error::Missing preinstalled WebKitGTK 4.1 development headers"; exit 1; }
+          pkg-config --exists fontconfig || { echo "::error::Missing preinstalled Fontconfig development files (required by the native font picker)"; exit 1; }
           rustup target list --installed | grep -Fxq x86_64-unknown-linux-gnu || { echo "::error::Linux x64 Rust target is not installed"; exit 1; }
           echo "Preinstalled build dependencies verified (Cargo remains offline)"
 

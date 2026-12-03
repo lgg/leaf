@@ -1316,6 +1316,12 @@
     #settings-tabs { margin-bottom: 10px; gap: 2px; }
     .settings-tab { padding: 8px 7px; font-size: 10px; }
   }
+  /* Native-only font controls are never displayed by a browser/PWA. */
+  .system-font-controls[hidden], body:not([data-leaf-desktop="true"]) .system-font-controls { display:none !important; }
+  .system-font-controls { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin:4px 0 8px; }
+  .system-font-controls [role="status"] { color:var(--muted); flex:1 1 125px; overflow-wrap:anywhere; }
+  body[data-leaf-desktop="true"] :is(#settings-font-select,#settings-ui-font-select) { flex:1 1 180px; min-width:0; max-width:100%; }
+  body.just-write [data-system-font-controls="editor"] { display:none !important; }
   /* Separate interface typography; writing text remains on --editor-font
      and --font-size even when the rest of the application changes. */
   :root { --ui-font: 'JetBrains Mono', monospace; --ui-font-size: 12px; }
@@ -1621,6 +1627,10 @@
           <option value="Arial, Helvetica, sans-serif">Arial</option>
         </select>
       </div>
+      <div class="system-font-controls" data-system-font-controls="ui" hidden>
+        <button type="button" class="system-font-refresh">refresh system fonts</button>
+        <span class="system-font-status" role="status">Loading system fonts…</span>
+      </div>
       <div class="settings-row settings-font-size-control">
         <label for="settings-ui-font-size-input" style="min-width:36px;">size</label>
         <input id="settings-ui-font-size-input" type="text" inputmode="numeric" value="12" autocomplete="off" spellcheck="false" aria-describedby="settings-ui-font-size-error" title="Exact interface font size in pixels">
@@ -1670,6 +1680,10 @@
           <option value="Arial, Helvetica, sans-serif">Arial</option>
         </select>
       </div>
+      <div class="system-font-controls" data-system-font-controls="editor" hidden>
+        <button type="button" class="system-font-refresh">refresh system fonts</button>
+        <span class="system-font-status" role="status">Loading system fonts…</span>
+      </div>
       <div class="settings-row settings-font-size-control" style="margin-top:8px;">
         <label for="settings-font-size-input" style="min-width:36px;">size</label>
         <input id="settings-font-size-input" type="text" inputmode="numeric" value="18" autocomplete="off" spellcheck="false" aria-describedby="settings-font-size-error" title="Exact font size in pixels">
@@ -1712,7 +1726,7 @@
         <div><h3>Leaf</h3><p>A Markdown Editor</p></div>
       </div>
       <div class="settings-about-metadata">
-        <span>Version</span><strong id="about-current-version">v1.12.1-lgg.1</strong>
+        <span>Version</span><strong id="about-current-version">v1.13.0-lgg.1</strong>
         <span>Edition</span><strong id="about-install-type">Web browser</strong>
       </div>
       <h4 class="settings-mini-heading settings-mini-divider">Repositories</h4>
@@ -1745,7 +1759,7 @@
     <p class="about-credit">Vibe coded by <a href="https://github.com/uncle-jasper" target="_blank" rel="noopener noreferrer">Dan</a> · <a href="https://github.com/uncle-jasper/leaf" target="_blank" rel="noopener noreferrer">original repository</a></p>
     <p class="about-credit">updated by <a href="https://github.com/lgg" target="_blank" rel="noopener noreferrer">lgg</a> · <a href="https://github.com/lgg/leaf" target="_blank" rel="noopener noreferrer">fork repository</a></p>
     <p class="about-copy">© 2026</p>
-    <p class="about-version" id="about-dialog-version">v1.12.1-lgg.1</p>
+    <p class="about-version" id="about-dialog-version">v1.13.0-lgg.1</p>
     <p class="about-dialog-edition" id="about-dialog-install-type">Web browser</p>
     <div class="about-dialog-links">
       <a href="https://github.com/lgg/leaf/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
@@ -1763,7 +1777,7 @@
 <script>
 const README_CONTENT = `# Leaf — distraction-free Markdown editor
 
-**Fork version: v1.12.1-lgg.1** · Based on [uncle-jasper/leaf](https://github.com/uncle-jasper/leaf) v1.7 · Maintained by [lgg](https://github.com/lgg).
+**Fork version: v1.13.0-lgg.1** · Based on [uncle-jasper/leaf](https://github.com/uncle-jasper/leaf) v1.7 · Maintained by [lgg](https://github.com/lgg).
 
 Leaf is a focused, offline-capable Markdown and plain-text editor. It runs as a lightweight, single HTML file in a browser, installs as a PWA on phones, and has an **independent Tauri v2 desktop edition** that can edit real files on disk. No account, sync server, analytics or unnecessary background process.
 
@@ -1829,6 +1843,7 @@ Builds can download normal Cargo dependency crates during compilation; the workf
 ## Editor features shared across browser, PWA and desktop
 
 - Focused Markdown writing and preview; configurable themes, black mode, fonts and exact positive-integer pixel sizes (from 1px upward), with a separate visually clamped slider from 6–128px.
+- **Native system fonts:** Installed and portable desktop builds on Windows, Linux and macOS list the font families available from the operating system in both Appearance → Interface typography and Editor → Editor typography. Use \`refresh system fonts\` after installing fonts. Browser/PWA retains the built-in choices; system font names stay local, and saved choices survive restarts (with a fallback if a font is removed).
 - Styled Choose File button without the native file-picker input showing in the toolbar.
 - Independent persistent focus-mode setting for auto-hiding the whole top bar, with top-edge hover reveal.
 - Five independently toggleable status counters and optional empty-page hint.
@@ -2727,7 +2742,7 @@ function blendHex(f,b,t){const[r1,g1,b1]=hexToRgb(f);const[r2,g2,b2]=hexToRgb(b)
 // ── Font / Size ───────────────────────────────────────────
 document.getElementById('settings-font-select').addEventListener('change', function() {
   document.documentElement.style.setProperty('--editor-font', this.value);
-  const weight = this.value.includes('iAWriter') ? '700' : '400';
+  const weight = editorFontWeight(this.value);
   document.documentElement.style.setProperty('--editor-weight', weight);
   saveSettings();
 });
@@ -3301,6 +3316,92 @@ function saveSettings() {
   }
 }
 
+// ── Native installed fonts ─────────────────────────────────
+function isNativeFontHost() {
+  return typeof window !== 'undefined' && document.body.dataset.leafDesktop === 'true' &&
+    typeof window.__TAURI__?.core?.invoke === 'function';
+}
+function nativeFontValue(name) {
+  if(typeof name!=='string')return null;
+  name=name.trim();
+  if(!name||name.length>512||/[\u0000-\u001f\u007f-\u009f]/.test(name))return null;
+  // A quoted CSS family, never an untrusted CSS declaration or HTML fragment.
+  return JSON.stringify(name)+', sans-serif';
+}
+function nativeFontFamily(value) {
+  const suffix=', sans-serif';
+  if(typeof value!=='string'||!value.startsWith('"')||!value.endsWith(suffix))return null;
+  try {
+    const name=JSON.parse(value.slice(0,-suffix.length));
+    return nativeFontValue(name)===value?name:null;
+  }catch(_){return null;}
+}
+function editorFontWeight(value) { return value.startsWith("'iAWriter")?'700':'400'; }
+function systemFontGroup(select) {
+  let group=select.querySelector('optgroup[data-system-fonts]');
+  if(!group){
+    group=document.createElement('optgroup');
+    group.label='System fonts';group.dataset.systemFonts='true';select.appendChild(group);
+  }
+  return group;
+}
+function makeSystemFontOption(value,label) {
+  const option=document.createElement('option');
+  option.value=value;option.textContent=label;return option;
+}
+function restoreNativeFontOption(select,value) {
+  if(!isNativeFontHost())return false;
+  const name=nativeFontFamily(value);
+  if(!name)return false;
+  if(!Array.from(select.options).some(option=>option.value===value)){
+    systemFontGroup(select).appendChild(makeSystemFontOption(value,name+' (saved)'));
+  }
+  return true;
+}
+function applySavedFontChoice(select,value,property) {
+  // Presets stay unchanged. A persisted native selection must be inserted
+  // synchronously, before the asynchronous database query and saveSettings.
+  if(!Array.from(select.options||[]).some(option=>option.value===value)&&
+      !restoreNativeFontOption(select,value))return false;
+  select.value=value;
+  document.documentElement.style.setProperty(property,value);
+  if(property==='--editor-font')document.documentElement.style.setProperty('--editor-weight',editorFontWeight(value));
+  return true;
+}
+function updateSystemFontOptions(families) {
+  if(!isNativeFontHost()||!Array.isArray(families))return 0;
+  const unique=new Map();
+  for(const name of families){
+    const value=nativeFontValue(name);
+    if(!value)continue;
+    const label=nativeFontFamily(value);
+    const key=label.toLowerCase();
+    if(!unique.has(key))unique.set(key,{value,label});
+  }
+  const sorted=Array.from(unique.values()).sort((a,b)=>a.label.localeCompare(b.label,undefined,{sensitivity:'base',numeric:true}));
+  for(const id of ['settings-font-select','settings-ui-font-select']){
+    const select=document.getElementById(id);
+    if(!select)continue;
+    const selected=select.value;
+    const group=systemFontGroup(select);
+    const entries=sorted.slice();
+    const previous=nativeFontFamily(selected);
+    if(previous){
+      const index=entries.findIndex(entry=>entry.label.toLowerCase()===previous.toLowerCase());
+      if(index<0)entries.unshift({value:selected,label:previous+' (not installed)'});
+      // Preserve exact saved casing, even if the native OS now reports a
+      // differently cased alias. No settings change or save during refresh.
+      else entries[index]={value:selected,label:entries[index].label};
+    }
+    const fragment=document.createDocumentFragment();
+    for(const entry of entries)fragment.appendChild(makeSystemFontOption(entry.value,entry.label));
+    group.replaceChildren(fragment);
+    if(Array.from(select.options).some(option=>option.value===selected))select.value=selected;
+    group.hidden=entries.length===0;
+  }
+  return sorted.length;
+}
+
 function loadSettings() {
   try {
     const aboutStartup = document.getElementById('chk-about-show-startup');
@@ -3333,18 +3434,11 @@ function loadSettings() {
       }
     }
     if (s.font) {
-      document.getElementById('settings-font-select').value = s.font;
-      document.documentElement.style.setProperty('--editor-font', s.font);
-      const weight = s.font.includes('iAWriter') ? '700' : '400';
-      document.documentElement.style.setProperty('--editor-weight', weight);
+      applySavedFontChoice(document.getElementById('settings-font-select'),s.font,'--editor-font');
     }
     if (s.fontSize !== undefined) applyFontSize(s.fontSize, false);
     if (s.uiFont) {
-      const select = document.getElementById('settings-ui-font-select');
-      if ([...select.options].some(option => option.value === s.uiFont)) {
-        select.value = s.uiFont;
-        document.documentElement.style.setProperty('--ui-font', s.uiFont);
-      }
+      applySavedFontChoice(document.getElementById('settings-ui-font-select'),s.uiFont,'--ui-font');
     }
     if (s.uiFontSize !== undefined) applyUiFontSize(s.uiFontSize, false);
     if (s.focusHeaderAutohide === true) {

@@ -36,9 +36,9 @@ test('Tauri capabilities do not enable unrestricted file system APIs', () => {
 test('Tauri and web release identifiers are coherent', () => {
   const config = require('../src-tauri/tauri.conf.json');
   const cargo = fs.readFileSync(path.join(root, 'src-tauri', 'Cargo.toml'), 'utf8');
-  assert.equal(config.version, '1.12.1');
-  assert.match(cargo, /version = "1\.12\.1"/);
-  assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /1\.12\.1-lgg\.1/);
+  assert.equal(config.version, '1.13.0');
+  assert.match(cargo, /version = "1\.13\.0"/);
+  assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /1\.13\.0-lgg\.1/);
 });
 
 test('desktop stage creates offline assets without adding web-only service worker', () => {
@@ -72,7 +72,7 @@ test('desktop stage creates offline assets without adding web-only service worke
   assert.ok(dist.includes('id="chk-about-show-startup"'));
   assert.ok(dist.includes('id="about-dialog-version"'));
   assert.ok(dist.includes('const SETTINGS_TAB_NAMES = Array.from('), 'all six settings tabs must be interactive');
-  assert.ok(dist.includes('id="about-dialog-version">v1.12.1-lgg.1'), 'welcome popup must have actual new version');
+  assert.ok(dist.includes('id="about-dialog-version">v1.13.0-lgg.1'), 'welcome popup must have actual new version');
   // Regressions seen in v1.11.1: old native startup defaults forced Welcome
   // back on, and Settings remained visible underneath the popup after restart.
   assert.ok(dist.includes("const ABOUT_STARTUP_KEY = 'leaf-about-startup-explicit-v1'"));
@@ -82,7 +82,7 @@ test('desktop stage creates offline assets without adding web-only service worke
   assert.ok(dist.includes("document.getElementById('settings-overlay').style.display='none';"));
   assert.ok(!dist.includes("aboutStartup.checked = document.body.dataset.leafDesktop === 'true'"));
 
-  assert.ok(dist.includes('id="about-current-version">v1.12.1-lgg.1'), 'Settings About must have current version');
+  assert.ok(dist.includes('id="about-current-version">v1.13.0-lgg.1'), 'Settings About must have current version');
   const popup = dist.slice(dist.indexOf('<!-- About Modal -->'),dist.indexOf('<script>',dist.indexOf('<!-- About Modal -->')));
   assert.ok(popup.includes('original repository') && popup.includes('fork repository'), 'welcome popup credits must not regress');
   assert.ok(!popup.includes('Version, repositories and updates are in Settings'));
@@ -635,7 +635,7 @@ test('native Windows updater checks prereleases and requires separate download a
   const main = fs.readFileSync(path.join(root,'src-tauri','src','main.rs'),'utf8');
   const updateCss = fs.readFileSync(path.join(root,'desktop','desktop-updater.css'),'utf8');
   const release = fs.readFileSync(path.join(root,'.github','workflows','windows-preview-release.yml'),'utf8');
-  assert.match(rust, /CURRENT_TAG: &str = "v1\.12\.1-lgg\.1-windows-rc\.1"/);
+  assert.match(rust, /CURRENT_TAG: &str = "v1\.13\.0-lgg\.1-windows-rc\.1"/);
   for (const action of ['desktop_check_update','desktop_download_update','desktop_apply_update']) {
     assert.ok(main.includes('desktop_updater::'+action));
     assert.ok(bridge.includes("'"+action+"'"));
@@ -669,7 +669,7 @@ test('native Windows updater checks prereleases and requires separate download a
   assert.ok(stage.includes('desktop-updater.css'));
   assert.ok(updateCss.includes('#desktop-update-panel'));
   assert.ok(!fs.readFileSync(path.join(root,'editor.html'),'utf8').includes('id="desktop-update-panel"'));
-  assert.ok(release.includes('TAG_NAME: v1.12.1-lgg.1-windows-rc.1'));
+  assert.ok(release.includes('TAG_NAME: v1.13.0-lgg.1-windows-rc.1'));
   assert.ok(release.includes('Clear release staging directories before downloading'));
   assert.ok(release.includes("Remove-Item -LiteralPath $folder -Recurse -Force"));
   assert.equal(release.split('merge-multiple: true').length-1,2);
@@ -771,4 +771,46 @@ test('Tauri direct window destruction is limited to guarded desktop close path',
   assert.ok(title.includes("appWindow.close()"));
   assert.ok(!title.includes('appWindow.destroy()'));
   assert.ok(bridge.includes('await flushSession();\n        await win.destroy();'));
+});
+
+test('native fonts use platform APIs and are exposed only through read-only desktop IPC', () => {
+  const rust=fs.readFileSync(path.join(root,'src-tauri','src','system_fonts.rs'),'utf8');
+  const native=fs.readFileSync(path.join(root,'src-tauri','src','main.rs'),'utf8');
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const html=fs.readFileSync(path.join(root,'editor.html'),'utf8');
+  for(const symbol of ['DWriteCreateFactory','CTFontManagerCopyAvailableFontFamilyNames','FcFontList'])
+    assert.ok(rust.includes(symbol));
+  assert.ok(native.includes('async fn desktop_system_fonts()'));
+  assert.ok(native.includes('spawn_blocking(system_fonts::list)'));
+  assert.ok(native.includes('desktop_show_releases, desktop_system_fonts, desktop_save'));
+  assert.ok(bridge.includes("await invoke('desktop_system_fonts')"));
+  assert.ok(bridge.includes('if (!isNativeFontHost()) return;'));
+  assert.ok(!html.includes("invoke('desktop_system_fonts')"));
+  assert.ok(!html.includes('data-leaf-desktop="true" data-leaf-platform='));
+});
+test('desktop font refresh is single-flight, handles errors and allows explicit retry', async () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf('  function initializeSystemFonts()');
+  const end=bridge.indexOf('  function current()',start);
+  assert.ok(start>=0&&end>start);
+  const button=()=>({disabled:false,addEventListener(_,fn){this.click=fn;}});
+  const rows=[0,1].map(()=>{const b=button(),s={textContent:''};return {hidden:true,b,s,querySelector(q){return q==='.system-font-refresh'?b:s;}};});
+  let calls=0,resolve,reject,updates=0;
+  const invoke=()=>{calls++;return new Promise((ok,no)=>{resolve=ok;reject=no;});};
+  const init=new Function('document','invoke','isNativeFontHost','updateSystemFontOptions',
+    bridge.slice(start,end)+';return initializeSystemFonts;')(
+    {querySelectorAll:()=>rows},invoke,()=>true,fonts=>{updates++;return fonts.length;});
+  init();
+  assert.equal(calls,1);
+  assert.ok(rows.every(row=>!row.hidden&&row.b.disabled));
+  await rows[0].b.click();
+  assert.equal(calls,1);
+  reject(new Error('offline native service'));
+  await Promise.resolve();await Promise.resolve();
+  assert.ok(rows.every(row=>!row.b.disabled&&row.s.textContent.includes('unavailable')));
+  const retry=rows[1].b.click();
+  assert.equal(calls,2);
+  resolve(['Arial','Fira Code']);await retry;
+  assert.equal(updates,1);
+  assert.ok(rows.every(row=>!row.b.disabled&&row.s.textContent.includes('2 system font families')));
 });

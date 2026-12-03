@@ -13,6 +13,7 @@ use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 mod desktop_updater;
+mod system_fonts;
 
 #[derive(Default)]
 struct DesktopState {
@@ -418,6 +419,14 @@ fn desktop_platform() -> &'static str {
     else { "unsupported" }
 }
 
+// Read only names from the installed-font database. Running on the blocking
+// pool prevents a font-cache refresh from freezing the writing surface.
+#[tauri::command]
+async fn desktop_system_fonts() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(system_fonts::list).await
+        .map_err(|_| "System font enumeration could not complete.".to_string())?
+}
+
 #[tauri::command]
 fn desktop_show_releases() -> Result<(), String> {
     // A fixed and reviewed URL. No frontend-provided shell commands or URLs.
@@ -546,7 +555,7 @@ fn main() {
         .manage(DesktopState::default())
         .manage(desktop_updater::UpdaterState::default())
         .invoke_handler(tauri::generate_handler![
-            desktop_open_dialog, desktop_open_path, desktop_export_zip, desktop_open_external, desktop_platform, desktop_show_releases, desktop_save, desktop_restore, desktop_save_session,
+            desktop_open_dialog, desktop_open_path, desktop_export_zip, desktop_open_external, desktop_platform, desktop_show_releases, desktop_system_fonts, desktop_save, desktop_restore, desktop_save_session,
             desktop_updater::desktop_installation_mode, desktop_updater::desktop_check_update, desktop_updater::desktop_download_update, desktop_updater::desktop_apply_update
         ])
         .run(tauri::generate_context!())

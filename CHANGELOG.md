@@ -1,5 +1,11 @@
 # Leaf — fork changelog
 
+## v1.13.0-lgg.1 — 2026-12-03 (Native system fonts)
+
+- Enumerate system font families using DirectWrite on Windows, CoreText on macOS and Fontconfig on Linux, without new Rust dependencies or external commands.
+- Extend the independent editor and interface font selectors in installed and portable desktop builds; retain all bundled choices, provide a refresh button, and preserve selected fonts across restarts and temporary enumeration failures.
+- Keep web/PWA font choices unchanged. Font names are returned locally through a read-only native command; no font files or paths are sent to the frontend.
+
 ## v1.12.1-lgg.1 — 2026-12-03 (Split view audit and save isolation)
 
 - Bind queued native saves to their originating document even when focus moves to another pane; protect empty, dirty, and read-only documents when opening files.

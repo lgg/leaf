@@ -13,6 +13,38 @@
   let updateApproved = false;
   let sessionRecoveryBlocked = false;
 
+  // Only the staged native frontend invokes the read-only font command.
+  // Refreshes are explicit (plus once at startup), deduplicated and never
+  // upload the user's list or overwrite a saved font on a transient error.
+  function initializeSystemFonts() {
+    if (!isNativeFontHost()) return;
+    const controls = Array.from(document.querySelectorAll('[data-system-font-controls]'));
+    const buttons = controls.map(row => row.querySelector('.system-font-refresh'));
+    const statuses = controls.map(row => row.querySelector('.system-font-status'));
+    let busy = false;
+    const status = text => statuses.forEach(node => { if (node) node.textContent = text; });
+    async function refresh() {
+      if (busy) return;
+      busy = true;
+      buttons.forEach(button => { if (button) button.disabled = true; });
+      status('Loading system fonts…');
+      try {
+        const families = await invoke('desktop_system_fonts');
+        if (!Array.isArray(families)) throw new Error('Invalid font database response');
+        const count = updateSystemFontOptions(families);
+        status(count ? count + ' system font families available' : 'No system fonts found; presets remain available.');
+      } catch (_) {
+        status('System font list unavailable; use presets or retry.');
+      } finally {
+        busy = false;
+        buttons.forEach(button => { if (button) button.disabled = false; });
+      }
+    }
+    controls.forEach(row => { row.hidden = false; });
+    buttons.forEach(button => { if (button) button.addEventListener('click', refresh); });
+    refresh();
+  }
+
   function current() { return getActiveTab(); }
   function safeError(error) {
     return error instanceof Error ? error.message : String(error);
@@ -601,5 +633,6 @@
     }).catch(() => {});
   }
 
+  initializeSystemFonts();
   restore();
 })();

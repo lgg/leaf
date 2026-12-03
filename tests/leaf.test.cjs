@@ -216,6 +216,7 @@ test('actual localStorage settings round-trip restores font, theme and hidden UI
   const root = {dataset:{}, style:{setProperty:(key,value)=>{vars[key]=value}}};
   const body = {dataset:{},classList:{contains:()=>false,remove(){}}};
   nodes['settings-ui-font-select'].options=[{value:"'JetBrains Mono', monospace"},{value:'Arial, Helvetica, sans-serif'}];
+  nodes['settings-font-select'].options=[{value:"'Open Sans', Arial, sans-serif"},{value:'Arial, Helvetica, sans-serif'}];
   const document = {getElementById:id=>nodes[id],documentElement:root,body};
   const init = "const SETTINGS_KEY='leaf-editor-settings',localStorage=deps.storage,document=deps.document;" +
     "let autohideEnabled=false,tabBarPinned=false,scrollSynced=true,smartPunctEnabled=false;" +
@@ -607,14 +608,14 @@ test('valid custom HEX input saves the choice; invalid input does not', () => {
 
 test('GitHub Pages service worker prefers fresh HTML and keeps an offline fallback', () => {
   const sw=fs.readFileSync(path.join(__dirname,'..','sw.js'),'utf8');
-  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v20'"));
+  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v21'"));
   assert.ok(sw.includes("request.mode === 'navigate'"));
   assert.ok(sw.includes("fetch(request).then(response"));
   assert.ok(sw.includes("caches.match('./editor.html')"));
 });
 
 test('fork version matches README, changelog and visible About version', () => {
-  const version='1.12.1-lgg.1';
+  const version='1.13.0-lgg.1';
   const readme=fs.readFileSync(path.join(__dirname,'..','README.md'),'utf8').replace(/\r\n/g, '\n');
   const changelog=fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8');
   assert.ok(html.includes('id="about-current-version">v'+version+'</strong>'));
@@ -1322,4 +1323,63 @@ test('late save completion cannot mark a recovered tab with a reused ID as saved
   assert.equal(recovered.name,'recovered.md');
   assert.equal(recovered.dirty,true);
   assert.equal(recovered.content,'recovered');
+});
+
+test('native system font values quote special characters and reject CSS/control injection', () => {
+  const source=between('function isNativeFontHost()', 'function systemFontGroup(');
+  const api=new Function(source+';return {nativeFontValue,nativeFontFamily,editorFontWeight};')();
+  for(const name of ['Cascadia Code','日本語','A, B','Quote " Font',"O'Font",'Back\\Slash','iAWriter test']){
+    const value=api.nativeFontValue(name);
+    assert.equal(api.nativeFontFamily(value),name);
+    assert.equal(api.editorFontWeight(value),'400');
+  }
+  assert.equal(api.editorFontWeight("'iAWriterMonoS', monospace"),'700');
+  for(const name of ['', '   ', null, 'a\nb','x'.repeat(513)])assert.equal(api.nativeFontValue(name),null);
+  for(const value of ['Arial, Helvetica, sans-serif','"A", serif','"A"; color: red, sans-serif','"A\\u000a", sans-serif'])
+    assert.equal(api.nativeFontFamily(value),null);
+});
+test('native font selectors preserve saved choices across startup, refresh and missing fonts; web stays fixed', () => {
+  const source=between('function isNativeFontHost()', 'function loadSettings()');
+  function node(tag){
+    return {tag,dataset:{},children:[],value:'',label:'',textContent:'',hidden:false,
+      appendChild(child){this.children.push(child);return child;},
+      replaceChildren(fragment){this.children=fragment.children.slice();},
+      querySelector(){return this.children.find(x=>x.tag==='optgroup')||null;},
+      get options(){return this.children.flatMap(x=>x.tag==='optgroup'?x.children:[x]);}};
+  }
+  const selects={};
+  for(const id of ['settings-font-select','settings-ui-font-select']){
+    const select=node('select'),preset=node('option');
+    preset.value="'JetBrains Mono', monospace";preset.textContent='JetBrains Mono';
+    select.appendChild(preset);select.value=preset.value;selects[id]=select;
+  }
+  const values={};
+  const document={body:{dataset:{}},documentElement:{style:{setProperty:(key,value)=>{values[key]=value;}}},
+    createElement:node,createDocumentFragment:()=>node('fragment'),getElementById:id=>selects[id]};
+  const window={__TAURI__:{core:{invoke(){}}}};
+  const api=new Function('document','window',source+';return {nativeFontValue,applySavedFontChoice,updateSystemFontOptions};')(document,window);
+  const editor=selects['settings-font-select'],ui=selects['settings-ui-font-select'];
+  const saved=api.nativeFontValue('Fira Code');
+  assert.equal(api.applySavedFontChoice(editor,saved,'--editor-font'),false);
+  assert.equal(api.updateSystemFontOptions(['Fira Code']),0);
+  assert.equal(editor.options.length,1);
+  document.body.dataset.leafDesktop='true';
+  assert.equal(api.applySavedFontChoice(editor,saved,'--editor-font'),true);
+  assert.equal(editor.value,saved);
+  assert.equal(values['--editor-font'],saved);
+  assert.equal(api.updateSystemFontOptions(['Arial','Fira Code','fira code','Noto Sans 日本語','']),3);
+  assert.equal(editor.options.length,4);
+  assert.equal(ui.options.length,4);
+  assert.equal(editor.value,saved);
+  assert.equal(ui.value,"'JetBrains Mono', monospace");
+  const second=api.nativeFontValue('Arial');
+  assert.equal(api.applySavedFontChoice(ui,second,'--ui-font'),true);
+  assert.equal(api.updateSystemFontOptions(['Noto Sans 日本語','fira CODE']),2);
+  assert.equal(editor.value,saved);
+  assert.equal(ui.value,second);
+  assert.ok(ui.options.some(option=>option.value===second&&option.textContent.includes('not installed')));
+  assert.equal(values['--ui-font'],second);
+  assert.equal(api.updateSystemFontOptions(['Arial','Fira Code']),2);
+  assert.ok(ui.options.some(option=>option.value===second&&option.textContent==='Arial'));
+  assert.equal(ui.options.filter(option=>option.value===second).length,1);
 });
