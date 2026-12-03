@@ -963,3 +963,18 @@ test('native recovery ownership prevents simultaneous session and document overw
   assert.ok(save.includes('if owns_session_lock(&state)?'));
   assert.ok(save.includes('atomic_write_guarded(&destination, encoded.as_bytes(), None, true)'));
 });
+
+test('native recovery retains distinct draft content even if the historical dirty flag is false', () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf('  function restoredTab('),end=bridge.indexOf('  async function restore()',start);
+  let prompts=0;const restore=new Function('confirm','workspaceNotice',bridge.slice(start,end)+';return restoredTab;')(()=>{prompts++;return false},()=>{});
+  const copies=[];
+  const tab=restore({disk:{path:'disk.md',name:'disk.md',revision:'r1',lineEnding:'lf',content:'disk body'},saved:{dirty:false,draft:'unmarked draft',revision:'r1'}},1,copies);
+  assert.equal(prompts,1);assert.equal(tab.content,'disk body');assert.equal(copies.length,1);assert.equal(copies[0].content,'unmarked draft');assert.equal(copies[0].dirty,true);
+});
+test('native recovery validates required draft bodies before both restoration and persistence', () => {
+  const native=fs.readFileSync(path.join(root,'src-tauri','src','main.rs'),'utf8');
+  assert.ok(native.includes('(tab.dirty || tab.path.is_none()) && tab.draft.is_none()'));
+  assert.ok(native.includes('.and_then(validate_session_shape)'));
+  assert.ok(native.includes('let session = validate_session_shape(session)?;'));
+});
