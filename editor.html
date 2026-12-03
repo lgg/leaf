@@ -307,6 +307,7 @@
   #editor {
     font-family: var(--editor-font);
     font-size: var(--font-size);
+    font-weight: var(--editor-weight,400);
     line-height: 1.8;
     outline: none;
     resize: none;
@@ -1726,7 +1727,7 @@
         <div><h3>Leaf</h3><p>A Markdown Editor</p></div>
       </div>
       <div class="settings-about-metadata">
-        <span>Version</span><strong id="about-current-version">v1.13.1-lgg.1</strong>
+        <span>Version</span><strong id="about-current-version">v1.13.2-lgg.1</strong>
         <span>Edition</span><strong id="about-install-type">Web browser</strong>
       </div>
       <h4 class="settings-mini-heading settings-mini-divider">Repositories</h4>
@@ -1759,7 +1760,7 @@
     <p class="about-credit">Vibe coded by <a href="https://github.com/uncle-jasper" target="_blank" rel="noopener noreferrer">Dan</a> · <a href="https://github.com/uncle-jasper/leaf" target="_blank" rel="noopener noreferrer">original repository</a></p>
     <p class="about-credit">updated by <a href="https://github.com/lgg" target="_blank" rel="noopener noreferrer">lgg</a> · <a href="https://github.com/lgg/leaf" target="_blank" rel="noopener noreferrer">fork repository</a></p>
     <p class="about-copy">© 2026</p>
-    <p class="about-version" id="about-dialog-version">v1.13.1-lgg.1</p>
+    <p class="about-version" id="about-dialog-version">v1.13.2-lgg.1</p>
     <p class="about-dialog-edition" id="about-dialog-install-type">Web browser</p>
     <div class="about-dialog-links">
       <a href="https://github.com/lgg/leaf/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
@@ -1777,7 +1778,7 @@
 <script>
 const README_CONTENT = `# Leaf — distraction-free Markdown editor
 
-**Fork version: v1.13.1-lgg.1** · Based on [uncle-jasper/leaf](https://github.com/uncle-jasper/leaf) v1.7 · Maintained by [lgg](https://github.com/lgg).
+**Fork version: v1.13.2-lgg.1** · Based on [uncle-jasper/leaf](https://github.com/uncle-jasper/leaf) v1.7 · Maintained by [lgg](https://github.com/lgg).
 
 Leaf is a focused, offline-capable Markdown and plain-text editor. It runs as a lightweight, single HTML file in a browser, installs as a PWA on phones, and has an **independent Tauri v2 desktop edition** that can edit real files on disk. No account, sync server, analytics or unnecessary background process.
 
@@ -2081,18 +2082,13 @@ function getScrollPct(editorEl, editorScrollEl) {
   return 0;
 }
 
-function applyScrollPct(el, pct) {
-  const max = el.scrollHeight - el.clientHeight;
-  if (max > 0) { el.scrollTop = pct * max; return; }
-  // Not ready yet — retry
-  let attempts = 0;
-  const retry = setInterval(() => {
-    const m = el.scrollHeight - el.clientHeight;
-    if (m > 0 || ++attempts > 20) {
-      clearInterval(retry);
-      if (m > 0) el.scrollTop = pct * m;
-    }
-  }, 20);
+function applyScrollPct(el, pct, valid=()=>true) {
+  if(!valid())return;
+  const max=el.scrollHeight-el.clientHeight;
+  if(max>0&&Number.isFinite(pct))el.scrollTop=Math.max(0,Math.min(1,pct))*max;
+}
+function makeDocumentScrollGuard(revision,tab,mode){
+  return ()=>documentScrollRevision===revision&&getActiveTab()===tab&&currentMode===mode;
 }
 
 function setMode(mode) {
@@ -2110,32 +2106,37 @@ function setMode(mode) {
   }
 
   currentMode = mode;
+  const revision=++documentScrollRevision,tab=getActiveTab(),pct=globalScrollPct;
+  const valid=makeDocumentScrollGuard(revision,tab,mode);
   document.getElementById('mode-select').value = mode;
 
   if (mode === 'write') {
     scroll.style.display=''; scroll.classList.remove('half'); preview.classList.remove('visible');
     document.body.classList.remove('split-mode');
-    applyScrollPct(editorEl, globalScrollPct);
-    applyScrollPct(scroll, globalScrollPct);
+    // Apply after the document view classes have changed below.
 
   } else if (mode === 'split') {
     scroll.style.display=''; scroll.classList.add('half'); preview.classList.add('visible');
     document.body.classList.add('split-mode');
     renderPreview();
-    setTimeout(() => {
-      applyScrollPct(editorEl, globalScrollPct);
-      applyScrollPct(scroll, globalScrollPct);
-      applyScrollPct(preview, globalScrollPct);
-    }, 30);
+    // Restore only for the tab and mode that requested this transition.
 
   } else {
     scroll.style.display='none'; scroll.classList.remove('half'); preview.classList.add('visible');
     document.body.classList.remove('split-mode');
     renderPreview();
-    setTimeout(() => applyScrollPct(preview, globalScrollPct), 30);
+    // Restore after the preview has been made visible.
   }
   updateMobileModeButton();
   renderDocumentSplits();
+  const restore=()=>{
+    if(!valid())return;
+    if(mode!=='preview'){applyScrollPct(editorEl,pct,valid);applyScrollPct(scroll,pct,valid);}
+    if(mode!=='write')applyScrollPct(preview,pct,valid);
+  };
+  restore();
+  // No long-lived interval that can scroll a different document after switching.
+  if(mode!=='write')requestAnimationFrame(restore);
 }
 
 document.getElementById('mode-select').addEventListener('change', function() {
@@ -2386,6 +2387,10 @@ async function saveFile() {
   if (window.leafDesktop) return window.leafDesktop.save();
   const originatingTab=getActiveTab();
   if(!originatingTab||originatingTab.readonly)return false;
+  // Do not race overlapping writes or file pickers for a single document.
+  if(originatingTab.webSavePending){workspaceNotice('This document is already being saved.');return false;}
+  originatingTab.webSavePending=true;
+  try{
   const tabId = activeTabId;
   const filename = document.getElementById('filename-input').value || 'untitled.txt';
   const contents = editor.value;
@@ -2407,12 +2412,14 @@ async function saveFile() {
     }
   }
 
+  if(!tabs.includes(originatingTab))return false;
   if ('showSaveFilePicker' in window) {
     try {
       const handle = await window.showSaveFilePicker({
         suggestedName: filename,
         types: [{description:'Text files',accept:{'text/plain':['.txt','.md']}}]
       });
+      if(!tabs.includes(originatingTab))return false;
       const writable = await handle.createWritable();
       await writable.write(blob);
       await writable.close();
@@ -2424,6 +2431,7 @@ async function saveFile() {
     }
   }
 
+  if(!tabs.includes(originatingTab))return false;
   const link = document.createElement('a');
   const objectUrl = URL.createObjectURL(blob);
   link.href = objectUrl;
@@ -2432,6 +2440,7 @@ async function saveFile() {
   setTimeout(() => URL.revokeObjectURL(objectUrl), 3000);
   finishDocumentSave(tabId, contents, null, filename, originatingTab);
   return true;
+  }finally{originatingTab.webSavePending=false;}
 }
 
 // When opening a file, try to get a file handle so we can save back to it
@@ -2440,6 +2449,7 @@ function showWebDocument(name,text,handle){
   // Never reuse an empty file, readonly help, or a dirty blank draft.
   if(!active||active.readonly||active.handle||active.webOpened||active.name!=='untitled.txt'||isDirty||editor.value!=='')newTab();
   const tab=getActiveTab();
+  if(typeof documentScrollRevision!=='undefined')documentScrollRevision++;
   tab.name=name;tab.content=text;tab.handle=handle;tab.dirty=false;tab.readonly=false;tab.webOpened=true;
   editor.value=text;editor.readOnly=false;
   documentSplitPositions.delete(tab.id);
@@ -2886,7 +2896,7 @@ function wrapSelection(before, after) {
 
 editor.addEventListener('input', e => {
   // Smart quotes — runs on input event to play nicely with IME and autocorrect
-  if (smartPunctEnabled) {
+  if (smartPunctEnabled && !e.isComposing && !editor.readOnly) {
     const ch = e.data;
     if (ch === '"' || ch === "'") {
       const pos      = editor.selectionStart;
@@ -3044,7 +3054,7 @@ editor.addEventListener('keydown', e => {
     }
   }
 
-  if (e.key==='Tab') {
+  if (e.key==='Tab'&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey) {
     e.preventDefault();
     const s = editor.selectionStart;
     editor.setRangeText('  ', s, s, 'end');
@@ -3561,6 +3571,8 @@ function resizeDocumentSplitWeights(weights,index,delta,min) {
 }
 // ── Document split controller ──────────────────────────────────────
 let documentSplitIds=[],documentSplitWeights=[],documentSplitLastActive=null;
+let documentScrollRevision=0;
+let documentSplitRenderedVisible=false,documentSplitRenderedActive=null;
 const documentSplitPositions=new Map(),documentSplitMirrors=new Map();
 let documentSplitDividers=[],documentSplitHeader=null,documentSplitMenu=null,documentSplitDrag=null,documentSplitSuppressClick=0;
 const documentSplitMain=document.getElementById('main'),documentSplitScroll=document.getElementById('editor-scroll');
@@ -3574,14 +3586,26 @@ function restoreDocumentSplitPosition(node,position){
   node.setSelectionRange(position.start,position.end,position.direction||'none');
   node.scrollTop=position.scroll;node.scrollLeft=position.left;
 }
+function restoreActiveDocumentPosition(position){
+  restoreDocumentSplitPosition(editor,position);
+  documentSplitScroll.scrollTop=documentSplitsVisible()?0:(position?.outerScroll||0);
+  if(position&&typeof position.pct==='number'&&position.split!==documentSplitsVisible()){
+    const target=documentSplitsVisible()?editor:(editor.scrollHeight>editor.clientHeight?editor:documentSplitScroll);
+    applyScrollPct(target,position.pct);
+  }
+}
 function rememberDocumentSplitPosition(){
   if(getActiveTab()&&currentMode!=='preview'){
     const position=captureDocumentSplitPosition(editor);
     position.outerScroll=documentSplitScroll.scrollTop||0;
+    position.split=documentSplitRenderedVisible;
+    position.pct=getScrollPct(editor,documentSplitScroll);
     documentSplitPositions.set(activeTabId,position);
   }
 }
 function resetDocumentSplitWorkspace(){
+  documentScrollRevision++;
+  documentSplitRenderedActive=null;documentSplitRenderedVisible=false;
   documentSplitDividers.forEach(d=>d.remove());documentSplitDividers=[];
   documentSplitIds=[];documentSplitWeights=[];documentSplitLastActive=null;documentSplitPositions.clear();
   documentSplitMirrors.forEach(m=>m.pane.remove());documentSplitMirrors.clear();
@@ -3671,9 +3695,20 @@ function updateDocumentSplitHeader(header,tab,dirty){
   if(title.textContent!==label)title.textContent=label;
   title.title=tab.name+' — drag to move; right-click for split options';
 }
+function captureDocumentSplitMirrorPosition(node){
+  const position=captureDocumentSplitPosition(node);
+  position.split=true;
+  const max=node.scrollHeight-node.clientHeight;
+  if(max>0)position.pct=node.scrollTop/max;
+  return position;
+}
+function restoreDocumentSplitMirrorPosition(node,position){
+  restoreDocumentSplitPosition(node,position);
+  if(position?.split===false&&typeof position.pct==='number')applyScrollPct(node,position.pct);
+}
 function activateDocumentSplitMirror(id,node){
   if(!tabs.some(t=>t.id===id)||id===activeTabId)return;
-  documentSplitPositions.set(id,captureDocumentSplitPosition(node));switchTab(id);
+  documentSplitPositions.set(id,captureDocumentSplitMirrorPosition(node));switchTab(id);
 }
 function makeDocumentSplitMirror(id){
   const pane=document.createElement('section');pane.className='document-split-pane';pane.dataset.documentSplitTarget=String(id);
@@ -3690,12 +3725,17 @@ function makeDocumentSplitMirror(id){
   node.addEventListener('click',()=>{pointerSelecting=false;activateDocumentSplitMirror(id,node);});
   node.addEventListener('keydown',event=>{if(event.key!=='Tab'&&event.key!=='Escape'){pointerSelecting=false;activateDocumentSplitMirror(id,node);}});
   node.addEventListener('pointerup',()=>{if(pointerSelecting){pointerSelecting=false;activateDocumentSplitMirror(id,node);}});
-  node.addEventListener('scroll',()=>{if(id!==activeTabId&&node.isConnected)documentSplitPositions.set(id,captureDocumentSplitPosition(node));},{passive:true});
+  node.addEventListener('scroll',()=>{if(id!==activeTabId&&node.isConnected)documentSplitPositions.set(id,captureDocumentSplitMirrorPosition(node));},{passive:true});
   pane.append(header,node);return {pane,header,node};
 }
 function renderDocumentSplits(){
   reconcileDocumentSplitLayout();
   const visible=documentSplitsVisible();
+  // Only preserve scroll on a layout change for the same document. Switching
+  // documents restores that tab's own position after renderTabs instead.
+  const layoutChanged=documentSplitRenderedActive===activeTabId&&documentSplitRenderedVisible!==visible&&currentMode==='write';
+  const layoutPct=layoutChanged?getScrollPct(editor,documentSplitScroll):null;
+  documentSplitRenderedVisible=visible;documentSplitRenderedActive=activeTabId;
   if(!splitLayoutAvailable()){closeDocumentSplitMenu();}
   if(documentSplitDrag&&(!splitLayoutAvailable()||currentMode!=='write'||!tabs.some(t=>t.id===documentSplitDrag.id)))stopDocumentSplitDrag({pointerId:documentSplitDrag.pointer},true);
   documentSplitMain.classList.toggle('document-splits',visible);
@@ -3709,13 +3749,15 @@ function renderDocumentSplits(){
   if(visible&&getActiveTab())updateDocumentSplitHeader(documentSplitHeader,getActiveTab(),isDirty);
   for(const [id,mirror] of documentSplitMirrors){
     if(!visible||id===activeTabId||!documentSplitIds.includes(id)){
-      if(id!==activeTabId&&tabs.some(t=>t.id===id))documentSplitPositions.set(id,captureDocumentSplitPosition(mirror.node));
+      if(id!==activeTabId&&tabs.some(t=>t.id===id))documentSplitPositions.set(id,captureDocumentSplitMirrorPosition(mirror.node));
       mirror.pane.remove();documentSplitMirrors.delete(id);
     }
   }
   if(!visible){
     documentSplitScroll.style.order='';documentSplitScroll.style.flexGrow='';
-    documentSplitDividers.forEach(d=>d.remove());documentSplitDividers=[];return;
+    documentSplitDividers.forEach(d=>d.remove());documentSplitDividers=[];
+    if(layoutPct!==null){applyScrollPct(editor,layoutPct);applyScrollPct(documentSplitScroll,layoutPct);}
+    return;
   }
   for(const id of documentSplitIds){
     if(id===activeTabId)continue;
@@ -3724,9 +3766,9 @@ function renderDocumentSplits(){
     if(!mirror){
       mirror=makeDocumentSplitMirror(id);documentSplitMirrors.set(id,mirror);
       documentSplitMain.appendChild(mirror.pane);
-      mirror.node.value=tab.content;restoreDocumentSplitPosition(mirror.node,documentSplitPositions.get(id));
+      mirror.node.value=tab.content;restoreDocumentSplitMirrorPosition(mirror.node,documentSplitPositions.get(id));
     }else if(mirror.node.value!==tab.content){
-      mirror.node.value=tab.content;restoreDocumentSplitPosition(mirror.node,documentSplitPositions.get(id));
+      mirror.node.value=tab.content;restoreDocumentSplitMirrorPosition(mirror.node,documentSplitPositions.get(id));
     }
     updateDocumentSplitHeader(mirror.header,tab,tab.dirty);
     mirror.node.setAttribute('aria-label','Activate '+tab.name+' for editing');
@@ -3738,6 +3780,7 @@ function renderDocumentSplits(){
   }
   documentSplitWeights=normalizeDocumentSplitWeights(documentSplitWeights,documentSplitMain.clientWidth-7*(documentSplitIds.length-1));
   updateDocumentSplitWidths();
+  if(layoutPct!==null){documentSplitScroll.scrollTop=0;applyScrollPct(editor,layoutPct);}
 }
 function openDocumentSplit(id){
   if(!splitLayoutAvailable()||!tabs.some(t=>t.id===id))return;
@@ -3959,6 +4002,7 @@ function saveActiveTabState() {
 function switchTab(id) {
   if(!tabs.some(tab=>tab.id===id))return;
   if(id===activeTabId){renderTabs();if(currentMode!=='preview')editor.focus();return;}
+  documentScrollRevision++;
   saveActiveTabState();
   activeTabId = id;
   const tab   = getActiveTab();
@@ -3975,9 +4019,7 @@ function switchTab(id) {
   renderTabs();
   scheduleWorkspaceSave();
   if(currentMode!=='preview')editor.focus();
-  const position=documentSplitPositions.get(id);
-  restoreDocumentSplitPosition(editor,position);
-  documentSplitScroll.scrollTop=documentSplitsVisible()?0:(position?.outerScroll||0);
+  restoreActiveDocumentPosition(documentSplitPositions.get(id));
   updateCursor();
   updateSelection();
 }
@@ -4020,15 +4062,18 @@ async function closeTab(id) {
       // The OS picker / disk write is asynchronous. If typing continued while
       // awaiting Save, do not close and lose edits that were never persisted.
       const afterSave = tabs.find(item => item.id === id);
-      if (!afterSave || afterSave.dirty || (id === activeTabId && isDirty)) {
+      if (afterSave!==tab || afterSave.dirty || (id === activeTabId && isDirty)) {
         workspaceNotice('This document changed during saving. Save again before closing it.');
         return;
       }
     }
   }
 
+  // A concurrent close or workspace restore may have replaced this tab.
+  if(!tabs.includes(tab))return;
   const wasActive=activeTabId===id;
-  tabs = tabs.filter(t => t.id !== id);
+  if(wasActive)documentScrollRevision++;
+  tabs = tabs.filter(t => t !== tab);
 
   // Always keep at least one tab
   if (tabs.length === 0) {
@@ -4053,9 +4098,7 @@ async function closeTab(id) {
   renderTabs();
   scheduleWorkspaceSave();
   if(wasActive){
-    const position=documentSplitPositions.get(activeTabId);
-    restoreDocumentSplitPosition(editor,position);
-    documentSplitScroll.scrollTop=documentSplitsVisible()?0:(position?.outerScroll||0);
+    restoreActiveDocumentPosition(documentSplitPositions.get(activeTabId));
     if(currentMode!=='preview')editor.focus();
     updateCursor();updateSelection();
   }

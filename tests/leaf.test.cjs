@@ -608,14 +608,14 @@ test('valid custom HEX input saves the choice; invalid input does not', () => {
 
 test('GitHub Pages service worker prefers fresh HTML and keeps an offline fallback', () => {
   const sw=fs.readFileSync(path.join(__dirname,'..','sw.js'),'utf8');
-  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v22'"));
+  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v23'"));
   assert.ok(sw.includes("request.mode === 'navigate'"));
   assert.ok(sw.includes("fetch(request).then(response"));
   assert.ok(sw.includes("caches.match('./editor.html')"));
 });
 
 test('fork version matches README, changelog and visible About version', () => {
-  const version='1.13.1-lgg.1';
+  const version='1.13.2-lgg.1';
   const readme=fs.readFileSync(path.join(__dirname,'..','README.md'),'utf8').replace(/\r\n/g, '\n');
   const changelog=fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8');
   assert.ok(html.includes('id="about-current-version">v'+version+'</strong>'));
@@ -1213,6 +1213,7 @@ test('document splits retain canonical editor and expose resize and tab actions'
 
 test('split controller activates the real editor, preserves drafts and cursor, and never closes a tab when removing a view', () => {
   const controller=between('const MAX_DOCUMENT_SPLITS = 4;', 'function renderTabs() {');
+  const scrollHelpers=between('function getScrollPct(', 'function makeDocumentScrollGuard(');
   const saveAndSwitch=between('function saveActiveTabState() {','function newTab() {');
   class Node {
     constructor(){
@@ -1246,7 +1247,7 @@ test('split controller activates the real editor, preserves drafts and cursor, a
     "function seedMilestones(){} function updateStats(){} function renderPreview(){} function scheduleWorkspaceSave(){}"+
     "function updateCursor(){} function updateSelection(){} function renderTabs(){renderDocumentSplits()}"+
     "function setMode(mode){currentMode=mode;renderDocumentSplits()}"+
-    controller+saveAndSwitch+
+    scrollHelpers+controller+saveAndSwitch+
     ";return {openDocumentSplit,removeDocumentSplit,exitDocumentSplits,moveDocumentSplit,switchTab,setMode,renderDocumentSplits,"+
     "state:()=>({ids:documentSplitIds.slice(),active:activeTabId,mirrors:documentSplitMirrors,weights:documentSplitWeights.slice()}),"+
     "dirty:()=>{isDirty=true}};")(document,window,editor,documents);
@@ -1405,4 +1406,54 @@ test('native font picker rejects unpaired UTF-16 surrogates', () => {
   assert.equal(value('\ud800'),null);
   assert.equal(value('Font \udfff'),null);
   assert.ok(value('Font 😀'));
+});
+
+test('deferred scroll restoration is bound to the exact tab, mode and generation', () => {
+  const code=between('function applyScrollPct(', 'function setMode(');
+  const api=new Function(code+";let documentScrollRevision=1,currentMode='split',tab={id:1};function getActiveTab(){return tab}"+
+    ";return {applyScrollPct,makeDocumentScrollGuard,getTab:()=>tab,change:()=>{documentScrollRevision++},replace:()=>{tab={id:1}}};")();
+  const el={scrollHeight:1000,clientHeight:100,scrollTop:0};
+  const guard=api.makeDocumentScrollGuard(1,api.getTab(),'split');
+  api.applyScrollPct(el,.5,guard);assert.equal(el.scrollTop,450);
+  api.change();api.applyScrollPct(el,.9,guard);assert.equal(el.scrollTop,450);
+  const next=api.makeDocumentScrollGuard(2,api.getTab(),'split');
+  api.replace();api.applyScrollPct(el,0,next);assert.equal(el.scrollTop,450);
+  api.applyScrollPct(el,3);assert.equal(el.scrollTop,900);
+});
+test('web saves reject overlapping operations on the same tab and release the guard after cancellation', async () => {
+  const code=between('async function saveFile()', '// When opening a file');
+  const tab={id:1,readonly:false},tabs=[tab];
+  let complete;
+  const picker=()=>new Promise(resolve=>{complete=resolve;});
+  let calls=0;
+  const save=new Function('tabs','tab','picker','Blob',
+    "const window={showSaveFilePicker:()=>picker()},document={getElementById:()=>({value:'note.md'})};"+
+    "let activeTabId=1,fileHandle=null;const editor={value:'draft'};function getActiveTab(){return tab}"+
+    "function workspaceNotice(){} function finishDocumentSave(){}"+
+    code+";return saveFile;")(tabs,tab,()=>{calls++;return picker()},Blob);
+  const first=save();
+  assert.equal(await save(),false);assert.equal(calls,1);
+  complete({name:'note.md',createWritable:async()=>({write:async()=>{},close:async()=>{}})});
+  assert.equal(await first,true);assert.equal(tab.webSavePending,false);
+  const second=save();complete({name:'note.md',createWritable:async()=>({write:async()=>{},close:async()=>{}})});
+  assert.equal(await second,true);assert.equal(calls,2);
+});
+test('editor and split mirrors use the same configured font weight', () => {
+  assert.match(html,/#editor\s*\{[^}]*font-weight:\s*var\(--editor-weight,400\)/);
+  assert.match(html,/#main\.document-splits #editor,#main\.document-splits \.document-split-text\s*\{[^}]*font-weight:var\(--editor-weight,400\)/);
+});
+
+test('inactive document scroll transfers between single and split layouts by proportion', () => {
+  const code=between('function captureDocumentSplitMirrorPosition(', 'function activateDocumentSplitMirror(');
+  const helpers=between('function captureDocumentSplitPosition(', 'function restoreActiveDocumentPosition(');
+  const scroll=between('function applyScrollPct(', 'function makeDocumentScrollGuard(');
+  const api=new Function(helpers+scroll+code+';return {captureDocumentSplitMirrorPosition,restoreDocumentSplitMirrorPosition};')();
+  const node={scrollHeight:1000,clientHeight:100,scrollTop:0,scrollLeft:0,selectionStart:2,selectionEnd:3,selectionDirection:'forward',setSelectionRange(a,b,d){this.selectionStart=a;this.selectionEnd=b;this.selectionDirection=d}};
+  api.restoreDocumentSplitMirrorPosition(node,{start:4,end:7,scroll:0,left:0,split:false,pct:.75});
+  assert.equal(node.scrollTop,675);
+  const position=api.captureDocumentSplitMirrorPosition(node);
+  assert.equal(position.pct,.75);
+  assert.equal(position.split,true);
+  assert.equal(position.start,4);
+  assert.equal(position.end,7);
 });

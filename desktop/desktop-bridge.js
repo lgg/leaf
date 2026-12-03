@@ -30,7 +30,7 @@
       status('Loading system fonts…');
       try {
         const families = await invoke('desktop_system_fonts');
-        if (!Array.isArray(families)) throw new Error('Invalid font database response');
+        if (!Array.isArray(families)||families.some(name=>typeof name!=='string')) throw new Error('Invalid font database response');
         const count = updateSystemFontOptions(families);
         status(count ? count + ' system font families available' : 'No system fonts found; presets remain available.');
       } catch (_) {
@@ -142,6 +142,7 @@
       // Refreshing before switching would overwrite the freshly read content.
       switchTab(existing.id);
       if (refreshCleanTabFromDisk(existing, doc)) {
+        documentScrollRevision++;
         const position=captureDocumentSplitPosition(editor);
         editor.value = existing.content;
         restoreDocumentSplitPosition(editor,position);
@@ -170,6 +171,7 @@
     tab.nativeEol = doc.lineEnding || 'lf';
     tab.dirty = false;
     tab.handle = null;
+    if(typeof documentScrollRevision!=='undefined')documentScrollRevision++;
     editor.value = doc.content;
     documentSplitPositions.delete(tab.id);
     restoreDocumentSplitPosition(editor,null);

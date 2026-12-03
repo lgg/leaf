@@ -1,5 +1,11 @@
 # Leaf — fork changelog
 
+## v1.13.2-lgg.1 — 2026-12-03 (View transitions and document safety)
+
+- Cancel stale scroll restoration when tabs or modes change; preserve relative scroll when expanding or collapsing the same document's split layout.
+- Protect browser saves from concurrent writes and avoid closing recovered documents with reused tab IDs. Skip smart punctuation during IME input and allow Shift+Tab to leave the editor.
+- Apply consistent editor font weight in single and split views; reject malformed native font catalog responses without replacing the available choices.
+
 ## v1.13.1-lgg.1 — 2026-12-03 (Split views and native fonts audit)
 
 - Fix desktop staging regression test to distinguish actual native HTML markers from CSS selectors. Preserve independent view scroll/cursor state and normalize pane widths after window resizing.
