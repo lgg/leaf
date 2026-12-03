@@ -2411,7 +2411,29 @@ async function saveFile() {
   const blob = new Blob([contents], {type:'text/plain;charset=utf-8'});
   const previousHandle = fileHandle;
 
-  if (previousHandle) {
+  // The per-page flag is not sufficient: two Leaf windows can stage writes
+  // to the same file and both pass the revision check before either closes.
+  // Serialize filesystem writes across this origin, failing closed if the
+  // browser cannot provide a lock. Keep pickers outside the lock.
+  async function withWriteLock(write){
+    const manager=window.navigator?.locks;
+    if(typeof manager?.request!=='function'){
+      workspaceNotice('Safe file locking is unavailable in this browser. Export your draft as a separate copy.');
+      return false;
+    }
+    try{
+      return await manager.request('leaf-document-write-v1',{mode:'exclusive',ifAvailable:true},async lock=>{
+        if(!lock){workspaceNotice('Another Leaf window is saving a file. Retry after it finishes.');return false;}
+        if(!tabs.includes(originatingTab))return false;
+        return await write();
+      });
+    }catch(_){
+      workspaceNotice('Safe file locking failed. Your draft is retained.');
+      return false;
+    }
+  }
+
+  if (previousHandle) return await withWriteLock(async()=>{
     if(!await webSaveTargetAvailable(previousHandle,originatingTab))return false;
     let writable;
     try {
@@ -2427,7 +2449,7 @@ async function saveFile() {
         finishDocumentSave(tabId,contents,previousHandle,previousHandle.name||filename,originatingTab);
         return true;
       }
-      writable = await previousHandle.createWritable();
+      writable = await previousHandle.createWritable({mode:'exclusive'});
       await writable.write(blob);
       // Writes are staged until close; check while the original is intact.
       const latest=new Uint8Array(await (await previousHandle.getFile()).arrayBuffer());
@@ -2451,7 +2473,7 @@ async function saveFile() {
       workspaceNotice('File saving failed. Your document is still open; retry or export a separate copy.');
       return false;
     }
-  }
+  });
 
   if(!tabs.includes(originatingTab))return false;
   if ('showSaveFilePicker' in window) {
@@ -2461,9 +2483,18 @@ async function saveFile() {
         suggestedName: filename,
         types: [{description:'Text files',accept:{'text/plain':['.txt','.md']}}]
       });
+      return await withWriteLock(async()=>{
       if(!await webSaveTargetAvailable(handle,originatingTab))return false;
-      writable = await handle.createWritable();
+      const expected=new Uint8Array(await (await handle.getFile()).arrayBuffer());
+      try{
+      writable = await handle.createWritable({mode:'exclusive'});
       await writable.write(blob);
+      const latest=new Uint8Array(await (await handle.getFile()).arrayBuffer());
+      if(latest.length!==expected.length||latest.some((byte,i)=>byte!==expected[i])){
+        await writable.abort();
+        workspaceNotice('The selected file changed during saving. Your draft is intact; choose another destination.');
+        return false;
+      }
       await writable.close();
       const written=new Uint8Array(await blob.arrayBuffer());
       const verified=new Uint8Array(await (await handle.getFile()).arrayBuffer());
@@ -2474,6 +2505,12 @@ async function saveFile() {
       originatingTab.webDiskBytes=written;
       finishDocumentSave(tabId, contents, handle, handle.name || filename, originatingTab);
       return true;
+      }catch(error){
+        try{await writable?.abort();}catch(_){}
+        workspaceNotice('File saving failed. Your draft is retained.');
+        return false;
+      }
+      });
     } catch (error) {
       try{await writable?.abort();}catch(_){}
       // A failed/cancelled picker or write is not a successful download.
