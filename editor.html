@@ -294,7 +294,7 @@
     transition: background 0.3s;
   }
 
-  #editor::selection {
+  #editor::selection, .document-split-text::selection {
     background: var(--accent);
     color: var(--text);
   }
@@ -570,10 +570,12 @@
   body[data-theme="ash"]   { --bg:#b0b0b0; --surface:#a4a4a4; --text:#0e0e0e; --accent:#3a3a3a; --muted:#555555; --border:#909090; }
   body[data-theme="terminal"] { --bg:#0a0a0a; --surface:#0f0f0f; --text:#22cc22; --accent:#0a5c0a; --muted:#1a7a1a; --border:#1a3a1a; }
   body[data-theme="terminal"] #editor,
+  body[data-theme="terminal"] .document-split-text,
   body[data-theme="terminal"] #preview {
     text-shadow: 0 0 8px rgba(51,255,51,0.35);
   }
   body[data-theme="terminal"].crt-on #editor,
+  body[data-theme="terminal"].crt-on .document-split-text,
   body[data-theme="terminal"].crt-on #preview {
     text-shadow: 0 0 10px rgba(51,255,51,0.55), 0 0 3px rgba(51,255,51,0.7);
     -webkit-font-smoothing: none;
@@ -1007,6 +1009,7 @@
   /* ── Amber CRT mode ── */
   body[data-theme="terminal"].amber-crt { --text:#ffb000; --accent:#7a4a00; --muted:#a06a00; --border:#3a2200; }
   body[data-theme="terminal"].amber-crt #editor,
+  body[data-theme="terminal"].amber-crt .document-split-text,
   body[data-theme="terminal"].amber-crt #preview {
     text-shadow: 0 0 10px rgba(255,176,0,0.55), 0 0 3px rgba(255,176,0,0.7);
     -webkit-font-smoothing: none;
@@ -2072,8 +2075,6 @@ function renderPreview() { preview.innerHTML = parseMarkdown(editor.value); }
 // ── Mode ─────────────────────────────────────────────────
 // ── Global scroll position ────────────────────────────────
 // One shared scroll percentage, updated on scroll in any view.
-// Applied when switching modes so all views stay in sync.
-let globalScrollPct = 0;
 
 function getScrollPct(editorEl, editorScrollEl) {
   if (editorEl.scrollHeight > editorEl.clientHeight)
@@ -2083,10 +2084,32 @@ function getScrollPct(editorEl, editorScrollEl) {
   return 0;
 }
 
+// Scroll events are asynchronous and may be coalesced. Record the actual
+// clamped destination, not a time-based lock that blocks a user's next gesture.
+const documentScrollWrites=new WeakMap();
+function writeDocumentScroll(el,top){
+  if(!Number.isFinite(top))return;
+  const before=el.scrollTop;
+  el.scrollTop=top;
+  if(el.scrollTop!==before)documentScrollWrites.set(el,el.scrollTop);
+}
+function consumeDocumentScrollWrite(el){
+  if(!documentScrollWrites.has(el))return false;
+  const expected=documentScrollWrites.get(el);
+  documentScrollWrites.delete(el);
+  return Math.abs(el.scrollTop-expected)<1;
+}
 function applyScrollPct(el, pct, valid=()=>true) {
   if(!valid())return;
   const max=el.scrollHeight-el.clientHeight;
-  if(max>0&&Number.isFinite(pct))el.scrollTop=Math.max(0,Math.min(1,pct))*max;
+  if(max>0&&Number.isFinite(pct))writeDocumentScroll(el,Math.max(0,Math.min(1,pct))*max);
+}
+function modeScrollPositions(position,previousMode,synced,lastPane){
+  const editorPct=position?.pct??position?.previewPct??0;
+  const previewPct=position?.previewPct??editorPct;
+  if(!synced)return {editorPct,previewPct};
+  const pct=previousMode==='preview'||(previousMode==='split'&&lastPane==='preview')?previewPct:editorPct;
+  return {editorPct:pct,previewPct:pct};
 }
 function makeDocumentScrollGuard(revision,tab,mode){
   return ()=>documentScrollRevision===revision&&getActiveTab()===tab&&currentMode===mode;
@@ -2098,17 +2121,11 @@ function setMode(mode) {
   const scroll = document.getElementById('editor-scroll');
   const editorEl = document.getElementById('editor');
 
-  // Save the current document's scroll state before switching modes.
+  // Keep the editor and preview independent when scroll synchronization is off.
   rememberDocumentSplitPosition();
-  if (currentMode === 'write') {
-    globalScrollPct = getScrollPct(editorEl, scroll);
-  } else if (currentMode === 'preview' || currentMode === 'split') {
-    const max = preview.scrollHeight - preview.clientHeight;
-    globalScrollPct = max>0?preview.scrollTop/max:0;
-  }
-
+  const positions=modeScrollPositions(documentSplitPositions.get(activeTabId),currentMode,scrollSynced,lastScrolledPane);
   currentMode = mode;
-  const revision=++documentScrollRevision,tab=getActiveTab(),pct=globalScrollPct;
+  const revision=++documentScrollRevision,tab=getActiveTab();
   const valid=makeDocumentScrollGuard(revision,tab,mode);
   document.getElementById('mode-select').value = mode;
 
@@ -2133,8 +2150,11 @@ function setMode(mode) {
   renderDocumentSplits();
   const restore=()=>{
     if(!valid())return;
-    if(mode!=='preview'){applyScrollPct(editorEl,pct,valid);applyScrollPct(scroll,pct,valid);}
-    if(mode!=='write')applyScrollPct(preview,pct,valid);
+    if(mode!=='preview'){
+      const target=editorEl.scrollHeight>editorEl.clientHeight?editorEl:scroll;
+      applyScrollPct(target,positions.editorPct,valid);
+    }
+    if(mode!=='write')applyScrollPct(preview,positions.previewPct,valid);
   };
   restore();
   // No long-lived interval that can scroll a different document after switching.
@@ -2149,94 +2169,37 @@ document.getElementById('mode-select').addEventListener('change', function() {
 let scrollSynced = true;
 let lastScrolledPane = 'editor';
 
+// Ignore only the scroll events caused by our own writes. A genuine gesture
+// on either pane immediately takes ownership, even within the same frame.
 (function() {
-  const editorScrollEl = document.getElementById('editor-scroll');
-  const previewEl      = document.getElementById('preview');
-  const editorEl       = document.getElementById('editor');
-  let syncSource = null; // which element triggered the current sync
-
-  let syncClearTimer = null;
-
-  function clearSyncSource() {
-    syncClearTimer = null;
-    syncSource = null;
+  const editorScrollEl=document.getElementById('editor-scroll');
+  const previewEl=document.getElementById('preview');
+  const editorEl=document.getElementById('editor');
+  const editorTarget=()=>editorEl.scrollHeight>editorEl.clientHeight?editorEl:editorScrollEl;
+  function onEditorScroll(source){
+    if(consumeDocumentScrollWrite(source)||currentMode!=='split'||source!==editorTarget()||source.scrollHeight<=source.clientHeight)return;
+    lastScrolledPane='editor';
+    if(scrollSynced)applyScrollPct(previewEl,getScrollPct(editorEl,editorScrollEl));
   }
+  editorScrollEl.addEventListener('scroll',()=>onEditorScroll(editorScrollEl),{passive:true});
+  editorEl.addEventListener('scroll',()=>onEditorScroll(editorEl),{passive:true});
+  previewEl.addEventListener('scroll',()=>{
+    if(consumeDocumentScrollWrite(previewEl)||currentMode!=='split'||previewEl.scrollHeight<=previewEl.clientHeight)return;
+    lastScrolledPane='preview';
+    if(scrollSynced)applyScrollPct(editorTarget(),previewEl.scrollTop/(previewEl.scrollHeight-previewEl.clientHeight));
+  },{passive:true});
 
-  function scheduleClear() {
-    if (syncClearTimer) clearTimeout(syncClearTimer);
-    syncClearTimer = setTimeout(clearSyncSource, 50);
-  }
-
-  function syncToPreview(source) {
-    if (syncSource && syncSource !== source) return;
-    syncSource = source;
-    const pct = source.scrollTop / Math.max(1, source.scrollHeight - source.clientHeight);
-    previewEl.scrollTop = pct * Math.max(1, previewEl.scrollHeight - previewEl.clientHeight);
-    scheduleClear();
-  }
-
-  function syncToEditor(source) {
-    if (syncSource && syncSource !== source) return;
-    syncSource = source;
-    const pct = source.scrollTop / Math.max(1, source.scrollHeight - source.clientHeight);
-    const target = editorEl.scrollHeight > editorEl.clientHeight ? editorEl : editorScrollEl;
-    target.scrollTop = pct * Math.max(1, target.scrollHeight - target.clientHeight);
-    scheduleClear();
-  }
-
-  editorScrollEl.addEventListener('scroll', () => {
-    const max = editorScrollEl.scrollHeight - editorScrollEl.clientHeight;
-    if (max > 0) globalScrollPct = editorScrollEl.scrollTop / max;
-    if (currentMode !== 'split') return;
-    lastScrolledPane = 'editor';
-    if (scrollSynced && syncSource !== editorScrollEl) syncToPreview(editorScrollEl);
-  }, { passive: true });
-
-  editorEl.addEventListener('scroll', () => {
-    if (currentMode === 'write' || currentMode === 'split') {
-      const max = editorEl.scrollHeight - editorEl.clientHeight;
-      if (max > 0) globalScrollPct = editorEl.scrollTop / max;
+  document.getElementById('btn-sync-scroll').addEventListener('click',()=>{
+    scrollSynced=!scrollSynced;
+    updateSyncIcon();
+    if(scrollSynced&&currentMode==='split'){
+      if(lastScrolledPane==='preview'&&previewEl.scrollHeight>previewEl.clientHeight)
+        applyScrollPct(editorTarget(),previewEl.scrollTop/(previewEl.scrollHeight-previewEl.clientHeight));
+      else applyScrollPct(previewEl,getScrollPct(editorEl,editorScrollEl));
     }
-    if (currentMode !== 'split') return;
-    lastScrolledPane = 'editor';
-    if (scrollSynced && syncSource !== editorEl) syncToPreview(editorEl);
-  }, { passive: true });
-
-  previewEl.addEventListener('scroll', () => {
-    if (currentMode === 'preview' || currentMode === 'split') {
-      const max = previewEl.scrollHeight - previewEl.clientHeight;
-      if (max > 0) globalScrollPct = previewEl.scrollTop / max;
-    }
-    if (currentMode !== 'split') return;
-    lastScrolledPane = 'preview';
-    if (scrollSynced && syncSource !== previewEl) syncToEditor(previewEl);
-  }, { passive: true });
+    saveSettings();
+  });
 })();
-
-// Sync toggle button
-document.getElementById('btn-sync-scroll').addEventListener('click', () => {
-  scrollSynced = !scrollSynced;
-  const btn = document.getElementById('btn-sync-scroll');
-  btn.textContent = scrollSynced ? '⇅' : '↕';
-  btn.classList.toggle('synced', scrollSynced);
-  if (scrollSynced) {
-    const editorScrollEl = document.getElementById('editor-scroll');
-    const editorEl = document.getElementById('editor');
-    const previewEl = document.getElementById('preview');
-    if (lastScrolledPane === 'preview') {
-      // Preview was last scrolled — sync editor to preview
-      const pct = previewEl.scrollTop / Math.max(1, previewEl.scrollHeight - previewEl.clientHeight);
-      editorScrollEl.scrollTop = pct * Math.max(1, editorScrollEl.scrollHeight - editorScrollEl.clientHeight);
-      editorEl.scrollTop = pct * Math.max(1, editorEl.scrollHeight - editorEl.clientHeight);
-    } else {
-      // Editor was last scrolled — sync preview to editor
-      const source = editorEl.scrollTop > 0 ? editorEl : editorScrollEl;
-      const pct = source.scrollTop / Math.max(1, source.scrollHeight - source.clientHeight);
-      previewEl.scrollTop = pct * Math.max(1, previewEl.scrollHeight - previewEl.clientHeight);
-    }
-  }
-  saveSettings();
-});
 
 function updateSyncIcon() {
   const btn = document.getElementById('btn-sync-scroll');
@@ -3545,7 +3508,9 @@ function restoreNativeFontOption(select,value) {
   const name=nativeFontFamily(value);
   if(!name)return false;
   if(!Array.from(select.options).some(option=>option.value===value)){
-    systemFontGroup(select).appendChild(makeSystemFontOption(value,name+' (saved)'));
+    const group=systemFontGroup(select);
+    group.hidden=false;
+    group.appendChild(makeSystemFontOption(value,name+' (saved)'));
   }
   return true;
 }
@@ -3764,11 +3729,12 @@ function captureDocumentSplitPosition(node){
 function restoreDocumentSplitPosition(node,position){
   position=position||{};
   node.setSelectionRange(position.start??0,position.end??0,position.direction||'none');
-  node.scrollTop=position.scroll??0;node.scrollLeft=position.left??0;
+  writeDocumentScroll(node,position.scroll??0);node.scrollLeft=position.left??0;
 }
 function restoreActiveDocumentPosition(position){
   restoreDocumentSplitPosition(editor,position);
-  documentSplitScroll.scrollTop=documentSplitsVisible()?0:(position?.outerScroll||0);
+  writeDocumentScroll(documentSplitScroll,documentSplitsVisible()?0:(position?.outerScroll||0));
+  lastScrolledPane=position?.lastScrolledPane==='preview'?'preview':'editor';
   if(position&&typeof position.pct==='number'&&position.split!==documentSplitsVisible()){
     const target=documentSplitsVisible()?editor:(editor.scrollHeight>editor.clientHeight?editor:documentSplitScroll);
     applyScrollPct(target,position.pct);
@@ -3777,7 +3743,7 @@ function restoreActiveDocumentPosition(position){
     const pct=currentMode==='split'&&typeof scrollSynced!=='undefined'&&scrollSynced
       ? (position?.pct??position?.previewPct??0) : (position?.previewPct??position?.pct??0);
     // Reset even if the new document is too short to scroll.
-    preview.scrollTop=0;applyScrollPct(preview,pct);
+    writeDocumentScroll(preview,0);applyScrollPct(preview,pct);
   }
 }
 function rememberDocumentSplitPosition(){
@@ -3789,6 +3755,7 @@ function rememberDocumentSplitPosition(){
     const max=preview.scrollHeight-preview.clientHeight;
     position.previewPct=max>0?preview.scrollTop/max:0;
   }
+  if(currentMode==='split')position.lastScrolledPane=lastScrolledPane;
   documentSplitPositions.set(activeTabId,position);
 }
 function resetDocumentSplitWorkspace(){
@@ -3991,7 +3958,7 @@ function renderDocumentSplits(){
   documentSplitWeights=normalizeDocumentSplitWeights(documentSplitWeights,documentSplitMain.clientWidth-7*(documentSplitIds.length-1));
   updateDocumentSplitWidths();
   for(const [node,position] of pendingMirrorPositions)restoreDocumentSplitMirrorPosition(node,position);
-  if(layoutPct!==null){documentSplitScroll.scrollTop=0;applyScrollPct(editor,layoutPct);}
+  if(layoutPct!==null){writeDocumentScroll(documentSplitScroll,0);applyScrollPct(editor,layoutPct);}
 }
 function openDocumentSplit(id){
   if(!splitLayoutAvailable()||!tabs.some(t=>t.id===id))return;
