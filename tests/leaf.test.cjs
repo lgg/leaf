@@ -1845,3 +1845,41 @@ test('entering Markdown split from write or preview sets the actual scroll owner
   const api=new Function('document','preview','calls',"let currentMode='write',lastScrolledPane='preview',scrollSynced=true,activeTabId=1,documentScrollRevision=0;const documentSplitPositions=new Map([[1,{pct:.2,previewPct:.8}]]);function isLeafMobile(){return false}function rememberDocumentSplitPosition(){}function leaveDocumentComposition(){calls.push('ime')}function makeDocumentScrollGuard(){return ()=>true}function getActiveTab(){return {id:1}}function updateMobileModeButton(){}function renderDocumentSplits(){}function renderPreview(){}function applyScrollPct(){}function requestAnimationFrame(){}"+mode+src+";return {setMode,last:()=>lastScrolledPane};")(document,node,calls);
   api.setMode('split');assert.equal(api.last(),'editor');api.setMode('preview');assert.deepEqual(calls,['ime']);api.setMode('split');assert.equal(api.last(),'preview');
 });
+
+test('late save completion records unreported changes without replacing prior undo history', () => {
+  const history=between('const DOCUMENT_HISTORY_LIMIT=', '// ── Formatting helpers');
+  const save=between('function finishDocumentSave(', 'async function saveFile()');
+  const dirty=between('function noteEditorEdit()', 'function markClean()');
+  const tab={id:1,content:'original',dirty:false};
+  const editor={value:'original',readOnly:false,selectionStart:8,selectionEnd:8,selectionDirection:'none',scrollTop:0,scrollLeft:0,setSelectionRange(){}};
+  const api=new Function('editor','tab',"const tabs=[tab],document={getElementById:()=>({value:''})};let activeTabId=1,currentMode='write',isDirty=false,fileHandle=null;function getActiveTab(){return tab}function scheduleWorkspaceSave(){}function renderTabs(){}function updateStats(){}function updateCursor(){}function updateSelection(){}function renderPreview(){}function flashSaved(){}function markDirty(){isDirty=true}function markClean(){isDirty=false}"+history+dirty+save+";return {prepareDocumentEdit,noteEditorEdit,finishDocumentSave,runDocumentHistory};")(editor,tab);
+  api.prepareDocumentEdit();editor.value='first edit';api.noteEditorEdit();
+  editor.value='unreported second edit';api.finishDocumentSave(1,'first edit',null,'note.md',tab);
+  assert.equal(tab.dirty,true);assert.equal(tab.savedText,'first edit');
+  assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'first edit');assert.equal(tab.dirty,false);
+  assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'original');assert.equal(tab.dirty,true);
+});
+test('beforeinput after an unreported mutation preserves earlier undo entries', () => {
+  const source=between('const DOCUMENT_HISTORY_LIMIT=', '// ── Formatting helpers');
+  const tab={content:'a',dirty:false};
+  const editor={value:'a',readOnly:false,selectionStart:1,selectionEnd:1,selectionDirection:'none',scrollTop:0,scrollLeft:0,setSelectionRange(){}};
+  const api=new Function('editor','tab',"let currentMode='write';function getActiveTab(){return tab}function noteEditorEdit(){recordDocumentEdit();tab.content=editor.value;tab.dirty=documentTextIsDirty(tab,editor.value)}function updateStats(){}function updateCursor(){}function updateSelection(){}function renderPreview(){}"+source+";return {prepareDocumentEdit,noteEditorEdit,runDocumentHistory};")(editor,tab);
+  api.prepareDocumentEdit();editor.value='ab';api.noteEditorEdit();
+  editor.value='abc';api.prepareDocumentEdit();editor.value='abcd';api.noteEditorEdit();
+  for(const expected of ['abc','ab','a']){assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,expected)}
+  assert.equal(tab.dirty,false);
+});
+test('native file identity comparison ignores a handle replaced during asynchronous verification', async () => {
+  const source=between('async function findWebHandleOwner(', 'async function webSaveTargetAvailable(');
+  const old={},tab={handle:old},tabs=[tab];let complete;
+  const handle={isSameEntry:()=>new Promise(resolve=>complete=resolve)};
+  const find=new Function('tabs',source+';return findWebHandleOwner;')(tabs);
+  const pending=find(handle,null);tab.handle={};complete(true);assert.equal(await pending,null);
+});
+test('black theme font preset uses the same scroll-preserving typography path', () => {
+  const source=between("document.getElementById('theme-select').addEventListener('change', function()", '// CRT toggle in settings');
+  let change;const calls=[];const select={value:"'Open Sans', Arial, sans-serif"};
+  const document={body:{dataset:{},classList:{remove(){}}},documentElement:{dataset:{}},getElementById:id=>id==='settings-font-select'?select:{addEventListener(type,fn){change=fn}}};
+  new Function('document','calls',"function nativeFontFamily(){return null}function applyDocumentTypography(styles){calls.push(styles)}function applyCustomColors(){}function clearCustomColors(){}function syncThemeUI(){}function updateAboutLinkColor(){}function saveSettings(){}"+source)(document,calls);
+  change.call({value:'black'});assert.equal(select.value,"'iAWriterMonoS', monospace");assert.deepEqual(calls,[{'--editor-font':select.value,'--editor-weight':'700'}]);
+});
