@@ -160,7 +160,7 @@ test('autosave is bounded, avoids duplicate writes and isolates a conflicting wi
 test('restoring workspace keeps independent labels, filenames and active tab', () => {
   const source = between('function restoreWorkspace(', 'function availableWorkspaceRecoveries()');
   const saved = JSON.stringify({activeTabId:42,version:2,tabs:[
-    {id:8,name:'one.md',content:'A',label:'Work',browserTitle:'First',dirty:false},
+    {id:8,name:'one.md',content:'A\r\nB\rC',label:'Work',browserTitle:'First',dirty:false},
     {id:42,name:'two.md',content:'B',label:'Private',browserTitle:'Browser B',dirty:true}
   ]});
   const store = {getItem:()=>saved};
@@ -181,6 +181,7 @@ test('restoring workspace keeps independent labels, filenames and active tab', (
   );
   assert.equal(recovered.ok,true);
   assert.equal(recovered.tabs.length,2);
+  assert.equal(recovered.tabs[0].content,'A\nB\nC');
   assert.equal(recovered.activeTabId,42);
   assert.equal(recovered.nextTabId,43);
   assert.equal(recovered.tabs[1].label,'Private');
@@ -1324,11 +1325,11 @@ test('web open never reuses a dirty blank, a real file or readonly help', () => 
       "function restoreActiveDocumentPosition(){}function seedMilestones(){}function markClean(){isDirty=false}"+
       "function updateStats(){}function updateCursor(){}function updateSelection(){}function renderTabs(){}"+
       code+";return showWebDocument;")(docs,editor,filename);
-    fn('opened.md','new text',null);
+    fn('opened.md','new\r\ntext\rline',null);
     const protectedDoc=!!(props.dirty||props.handle||props.readonly||props.content||props.webOpened||props.webSavePending||props.name);
     assert.equal(docs.length,protectedDoc?2:1);
     if(protectedDoc)assert.equal(first.name,props.name||'untitled.txt');
-    assert.equal(docs[docs.length-1].content,'new text');
+    assert.equal(docs[docs.length-1].content,'new\ntext\nline');
     assert.equal(editor.readOnly,false);
   }
 });
