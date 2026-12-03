@@ -225,6 +225,26 @@
     }
   }
 
+  // Save As can select a path already represented by another split pane.
+  // Keep that pane's exact text, but detach its obsolete disk authorization.
+  function detachNativePathConflicts(owner,documents){
+    if(!owner.nativePath)return [];
+    const detached=[];
+    for(const tab of documents){
+      if(tab===owner||tab.nativePath!==owner.nativePath)continue;
+      tab.nativePath=null;tab.nativeRev=null;tab.dirty=true;
+      delete tab.savedText;
+      detached.push(tab);
+    }
+    return detached;
+  }
+  function deduplicateNativePaths(documents,preferred){
+    const ordered=preferred?[preferred,...documents.filter(tab=>tab!==preferred)]:documents;
+    let count=0;
+    for(const tab of ordered)if(tab.nativePath)count+=detachNativePathConflicts(tab,documents).length;
+    return count;
+  }
+
   async function save(saveAs, tab) {
     if (!tab || tab.readonly || !tabs.includes(tab)) return false;
     if (tab === current()) {
@@ -246,7 +266,13 @@
       if (!doc) return false; // cancelled OS dialog
       const updatedTab = tabs.find(item => item.id === tabId);
       if (updatedTab !== tab) return false;
+      // The active pane may be another document edited while the picker was open.
+      // Capture it before detaching its old path and marking it unsaved.
+      if(tabs.some(other=>other!==updatedTab&&other.nativePath===doc.path))saveActiveTabState();
       updatedTab.nativePath = doc.path;
+      const detached=detachNativePathConflicts(updatedTab,tabs);
+      if(detached.includes(current())){isDirty=true;lastSavedContent='';}
+      if(detached.length)workspaceNotice('Another open document used this file path. Its text was retained as an unsaved draft; use Save As.');
       updatedTab.nativeRev = doc.revision;
       updatedTab.nativeEol = doc.lineEnding || 'lf';
       finishDocumentSave(tabId, contents, null, doc.name, tab);
@@ -412,7 +438,8 @@
         }
         resetDocumentSplitWorkspace();
         tabs = restored;
-        const selected = Math.min(data.activeIndex || 0, data.tabs.length - 1);
+        const selected = Number.isSafeInteger(data.activeIndex)?Math.max(0,Math.min(data.activeIndex,data.tabs.length-1)):0;
+        const duplicates=deduplicateNativePaths(restored,restored[selected]);
         activeTabId = restored[selected].id;
         nextTabId = restored.length + 1;
         const tab = current();
@@ -433,6 +460,7 @@
           ' previously open file(s) are unavailable. Recovery drafts remain available.');
         if (recoveryCopies.length) notices.push(recoveryCopies.length +
           ' unsaved draft(s) were preserved as separate recovery tabs.');
+        if(duplicates)notices.push(duplicates+' duplicate file binding(s) were detached without discarding text.');
         if (notices.length) workspaceNotice(notices.join(' ') + ' Use Save As to choose new paths.');
       }
       for (const doc of data.launchFiles || []) showDocument(doc);
