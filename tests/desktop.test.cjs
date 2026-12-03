@@ -323,7 +323,7 @@ test('native save calls are serialized so concurrent file writes cannot use stal
   const observed = [];
   let focused={id:1};
   const targets=[];
-  const call = new Function('save','current', 'let saveQueue = Promise.resolve(),closing=false,restoring=false; ' + code +
+  const call = new Function('save','current', 'let saveQueue = Promise.resolve(),closing=false,restoring=false,nativeOpenPending=false; ' + code +
     '; return queuedSave;')(async (saveAs,tab) => {
       targets.push(tab.id);
       active++;
@@ -898,7 +898,7 @@ test('queued native saves reserve blank tab identity immediately and release it 
   const source=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
   const start=source.indexOf('  function queuedSave('),end=source.indexOf('\n  function restoredTab(',start);
   const tab={id:1};let finish;
-  const queued=new Function('save','current','let saveQueue=Promise.resolve(),closing=false,restoring=false;'+source.slice(start,end)+';return queuedSave;')(
+  const queued=new Function('save','current','let saveQueue=Promise.resolve(),closing=false,restoring=false,nativeOpenPending=false;'+source.slice(start,end)+';return queuedSave;')(
     ()=>new Promise(resolve=>{finish=resolve}),()=>tab);
   const pending=queued(false);
   assert.equal(tab.nativeSavePending,1);
@@ -977,4 +977,17 @@ test('native recovery validates required draft bodies before both restoration an
   assert.ok(native.includes('(tab.dirty || tab.path.is_none()) && tab.draft.is_none()'));
   assert.ok(native.includes('.and_then(validate_session_shape)'));
   assert.ok(native.includes('let session = validate_session_shape(session)?;'));
+});
+
+test('native open and save reservations prevent stale file reads from racing a write', async () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const a=bridge.indexOf('  async function open()'),b=bridge.indexOf('  async function exportZip()',a);
+  const c=bridge.indexOf('  function queuedSave('),d=bridge.indexOf('  function restoredTab(',c);
+  const tab={id:1},notices=[],shown=[];let finishOpen,finishSave;
+  const api=new Function('tabs','invoke','save','notices','shown',"let nativeOpenPending=false,closing=false,restoring=false,saveQueue=Promise.resolve();function current(){return tabs[0]}function workspaceNotice(s){notices.push(s)}function showDocument(doc){shown.push(doc)}function alert(s){throw Error(s)}function safeError(e){return String(e)}"+bridge.slice(a,b)+bridge.slice(c,d)+";return {open,queuedSave};")([tab],()=>new Promise(resolve=>finishOpen=resolve),()=>new Promise(resolve=>finishSave=resolve),notices,shown);
+  const opening=api.open();assert.equal(await api.queuedSave(false),false);assert.equal(await api.open(),false);
+  finishOpen({path:'a.md'});assert.equal(await opening,true);assert.equal(shown.length,1);
+  const saving=api.queuedSave(false);assert.equal(await api.open(),false);
+  while(!finishSave)await Promise.resolve();finishSave(true);assert.equal(await saving,true);
+  assert.equal(tab.nativeSavePending,0);assert.equal(notices.length,3);
 });
