@@ -2334,7 +2334,7 @@ function updateCursor() {
 // ── Save / Open ───────────────────────────────────────────
 // File System Access API handle — persists for the session
 let fileHandle = null;
-let webSaveInProgress=false;
+let webSaveInProgress=false,webOpenInProgress=false;
 
 // A native file handle is a file identity, not merely a JavaScript object.
 // Never allow independently editable tabs to write the same file silently.
@@ -2399,6 +2399,7 @@ async function saveFile() {
   if(!originatingTab||originatingTab.readonly)return false;
   // Do not race overlapping writes or file pickers for a single document.
   if(webSaveInProgress||originatingTab.webSavePending){workspaceNotice('A document is already being saved.');return false;}
+  if(webOpenInProgress){workspaceNotice('A file is being opened. Retry saving after it finishes.');return false;}
   if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
   if(typeof saveActiveTabState==='function')saveActiveTabState();
   webSaveInProgress=true;
@@ -2424,6 +2425,13 @@ async function saveFile() {
       }
       writable = await previousHandle.createWritable();
       await writable.write(blob);
+      // Writes are staged until close; check while the original is intact.
+      const latest=new Uint8Array(await (await previousHandle.getFile()).arrayBuffer());
+      if(latest.length!==expected.length||latest.some((byte,i)=>byte!==expected[i])){
+        await writable.abort();
+        workspaceNotice('The original file changed during saving. Your draft is intact; export a separate copy.');
+        return false;
+      }
       await writable.close();
       originatingTab.webDiskBytes=new Uint8Array(await blob.arrayBuffer());
       finishDocumentSave(tabId, contents, previousHandle, previousHandle.name || filename, originatingTab);
@@ -2497,14 +2505,15 @@ function showWebDocument(name,text,handle){
 }
 async function openFileWithHandle() {
   if('showOpenFilePicker' in window){
-    if(webSaveInProgress){workspaceNotice('A document is being saved. Retry opening after it finishes.');return true;}
+    if(webSaveInProgress||webOpenInProgress){workspaceNotice('A file operation is in progress. Retry opening after it finishes.');return true;}
+    webOpenInProgress=true;
     try{
       const [handle]=await window.showOpenFilePicker({
         types:[{description:'Text files',accept:{'text/plain':['.txt','.md']}}]
       });
       // Finish all asynchronous reads before selecting or mutating a tab.
       const file=await handle.getFile(),bytes=new Uint8Array(await file.arrayBuffer());
-      const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+      const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
       if(webSaveInProgress){workspaceNotice('A document is being saved. Retry opening after it finishes.');return true;}
       const existing=await findWebHandleOwner(handle,null);
       if(existing){switchTab(existing.id);return true;}
@@ -2512,7 +2521,10 @@ async function openFileWithHandle() {
       showWebDocument(file.name,text,handle);
       getActiveTab().webDiskBytes=bytes;
       return true;
-    }catch(e){if(e.name==='AbortError')return true;return false;}
+    }catch(e){
+      if(e.name!=='AbortError')workspaceNotice('File could not be opened safely. Check that it is UTF-8 text and retry.');
+      return true;
+    }finally{webOpenInProgress=false;}
   }
   return false;
 }
@@ -2663,19 +2675,29 @@ document.getElementById('btn-export-all').addEventListener('click', exportAllMar
 
 document.getElementById('btn-save').addEventListener('click', saveFile);
 
-document.getElementById('file-open').addEventListener('change', e => {
+document.getElementById('file-open').addEventListener('change', async e => {
   const file = e.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = ev => showWebDocument(file.name,ev.target.result,null);
-  reader.readAsText(file);
   e.target.value = '';
+  if (!file) return;
+  if(webSaveInProgress||webOpenInProgress){workspaceNotice('A file operation is in progress. Retry opening after it finishes.');return;}
+  webOpenInProgress=true;
+  try {
+    const bytes=await file.arrayBuffer();
+    const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+    showWebDocument(file.name,text,null);
+  }catch(_){
+    workspaceNotice('File could not be opened safely. Check that it is UTF-8 text and retry.');
+  }finally{webOpenInProgress=false;}
 });
 
-document.getElementById('btn-open').addEventListener('click', () => {
+function chooseDocument(){
   if (window.leafDesktop) return window.leafDesktop.open();
+  if(webSaveInProgress||webOpenInProgress){workspaceNotice('A file operation is in progress. Retry opening after it finishes.');return;}
+  // Use real file identity where supported; the input fallback is a detached copy.
+  if('showOpenFilePicker' in window&&window.isSecureContext)return openFileWithHandle();
   document.getElementById('file-open').click();
-});
+}
+document.getElementById('btn-open').addEventListener('click',chooseDocument);
 
 // ── Theme ─────────────────────────────────────────────────
 
@@ -5196,7 +5218,7 @@ function showMobileSheet(which) {
     content.replaceChildren();
     content.appendChild(makeMobileSheetButton('Open Markdown file', () => {
       closeMobileSheet();
-      document.getElementById('file-open').click();
+      chooseDocument();
     }));
     content.appendChild(makeMobileSheetButton('Export all as Markdown ZIP', () => {
       closeMobileSheet();
