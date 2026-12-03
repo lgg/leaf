@@ -650,22 +650,35 @@
     } finally { downloadButton.disabled = false; }
   });
   if (installButton) installButton.addEventListener('click', async () => {
-    if (!downloadedUpdate || closing) return;
+    if (!downloadedUpdate || closing || restoring || nativeOpenPending) return;
     const mode = downloadedUpdate.mode;
     if (!confirm((mode === 'portable'
         ? 'Close Leaf, replace the portable EXE with the verified update and restart it?'
         : 'Close Leaf and launch the verified Setup installer for this user?') +
         '\n\nUnsaved drafts will be saved to recovery storage.')) return;
     installButton.disabled = true;
+    const body=document.body;
+    // Freeze edits and block new saves/opens before the updater takes a
+    // recovery snapshot. Drain already accepted saves before handoff.
+    closing=true;
+    body.inert=true;
     try {
+      await saveQueue;
+      if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+      saveActiveTabState();
       // Protect all documents before launching a helper that must wait for exit.
       await flushSession();
       await invoke('desktop_apply_update', {tag: downloadedUpdate.tag});
       updateApproved = true;
       if (updateStatus) updateStatus.textContent = 'Closing Leaf safely to apply the update…';
       if (!tauri.window || !tauri.window.getCurrentWindow) throw new Error('Window API unavailable.');
+      // Let the guarded close handler acquire closing and flush again.
+      // Keep the editor inert until it has destroyed the window.
+      closing=false;
       await tauri.window.getCurrentWindow().close();
     } catch (_) {
+      closing=false;
+      body.inert=false;
       updateApproved = false;
       if (updateStatus) updateStatus.textContent =
         'Update could not start safely. Your documents are intact; try again.';
