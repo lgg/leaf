@@ -1317,7 +1317,7 @@ test('web open never reuses a dirty blank, a real file or readonly help', () => 
       "let active=tabs[0],isDirty=active.dirty,fileHandle=active.handle,currentMode='write';"+
       "const documentSplitPositions=new Map();const document={getElementById:()=>filename};"+
       "function getActiveTab(){return active}function newTab(){active={id:2};tabs.push(active)}"+
-      "function restoreDocumentSplitPosition(){}function seedMilestones(){}function markClean(){isDirty=false}"+
+      "function restoreActiveDocumentPosition(){}function seedMilestones(){}function markClean(){isDirty=false}"+
       "function updateStats(){}function updateCursor(){}function updateSelection(){}function renderTabs(){}"+
       code+";return showWebDocument;")(docs,editor,filename);
     fn('opened.md','new text',null);
@@ -1580,7 +1580,7 @@ test('IME composition is one undo transaction and cannot modify another document
     "let active=first,currentMode='write';function getActiveTab(){return active}"+
     "function noteEditorEdit(){recordDocumentEdit();active.content=editor.value;active.dirty=documentTextIsDirty(active,editor.value)}"+
     "function updateStats(){}function updateCursor(){}function updateSelection(){}function renderPreview(){}"+
-    source+";return {startDocumentComposition,endDocumentComposition,leaveDocumentComposition,staleCompositionInput,prepareDocumentEdit,runDocumentHistory,"+
+    source+";return {startDocumentComposition,endDocumentComposition,leaveDocumentComposition,staleCompositionInput,prepareDocumentEdit,runDocumentHistory,resetDocumentEditHistory,"+
     "input:text=>{prepareDocumentEdit();editor.value=text;noteEditorEdit()},switchTo:tab=>{leaveDocumentComposition();active=tab;editor.value=tab.content;}};")(editor,first);
   api.startDocumentComposition();
   api.input('an');api.input('ani');api.input('a日');
@@ -1602,6 +1602,10 @@ test('IME composition is one undo transaction and cannot modify another document
   api.switchTo(first);
   assert.equal(editor.value,'a日本');
   assert.equal(api.runDocumentHistory(false),true);assert.equal(editor.value,'a日');
+  api.startDocumentComposition();api.leaveDocumentComposition();api.resetDocumentEditHistory(first);
+  assert.equal(api.staleCompositionInput({inputType:'insertFromComposition'}),true);
+  api.startDocumentComposition();assert.equal(api.staleCompositionInput({isComposing:true}),false);
+  api.endDocumentComposition();
 });
 
 test('preview scroll is isolated per document and survives editor mirror snapshots', () => {
@@ -1681,4 +1685,19 @@ test('synchronized preview restores the real last scroll source even with a shor
   editor.scrollHeight=1000;
   restore({pct:.3,previewPct:.7,lastScrolledPane:'preview',split:false,editorMode:'split'});
   assert.equal(editor.scrollTop,630);assert.equal(preview.scrollTop,630);
+});
+
+test('web open finalizes IME before reusing a tab and resets all view positions after rendering', () => {
+  const code=between('function showWebDocument(', 'async function openFileWithHandle(');
+  const first={id:1,name:'untitled.txt',content:'',dirty:false},tabs=[first],editor={value:''},filename={},order=[];
+  const open=new Function('tabs','editor','filename','order',
+    "let active=tabs[0],isDirty=false,fileHandle=null,currentMode='preview';const documentSplitPositions=new Map();const document={getElementById:()=>filename};"+
+    "function getActiveTab(){return active}function leaveDocumentComposition(){editor.value='日';active.content='日';active.dirty=true;isDirty=true}"+
+    "function newTab(){active={id:2};tabs.push(active);editor.value='';isDirty=false}"+
+    "function seedMilestones(){}function markClean(){isDirty=false}function updateStats(){}function updateCursor(){}function updateSelection(){}"+
+    "function renderPreview(){order.push('preview')}function renderTabs(){order.push('tabs')}function restoreActiveDocumentPosition(pos){order.push(pos)}"+
+    code+";return showWebDocument;")(tabs,editor,filename,order);
+  open('new.md','new text',null);
+  assert.equal(first.content,'日');assert.equal(first.dirty,true);assert.equal(tabs.length,2);
+  assert.deepEqual(order,['preview','tabs',null]);
 });
