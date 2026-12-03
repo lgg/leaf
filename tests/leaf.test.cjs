@@ -497,16 +497,19 @@ test('restoring a backup preserves the prior primary and writes recovered conten
     "const document={getElementById:id=>id==='btn-recover-workspace'?deps.btn:deps.modal};" +
     "const confirm=()=>true;" +
     "function availableWorkspaceRecoveries(){return [{raw:deps.backup,savedAt:'2026-11-19T09:00:00Z'}]}" +
-    "function persistWorkspace(){if(!workspaceConflictMode){localStorage.setItem(WORKSPACE_KEY,JSON.stringify(deps.state.value));workspaceLastPayload=JSON.stringify(deps.state.value)}}" +
+    "function persistWorkspace(){if(deps.fail)return false;if(!workspaceConflictMode){localStorage.setItem(WORKSPACE_KEY,JSON.stringify(deps.state.value));workspaceLastPayload=JSON.stringify(deps.state.value)}return true}function workspaceSnapshot(){return deps.state.value}" +
     "function restoreWorkspace(raw){deps.state.value=JSON.parse(raw);workspaceConflictMode=true;return true}" +
     "function workspaceNotice(message){deps.notices.push(message)}" +
     "function refreshRecoveryControl(){}" +
     source + ';return deps.btn.handle;';
   const holder={value:state};
-  const click=new Function('deps',code)({storage,btn,modal,backup,state:holder,notices});
-  click();
+  const deps={storage,btn,modal,backup,state:holder,notices,fail:true};
+  const click=new Function('deps',code)(deps);
+  click();assert.equal(holder.value.tabs[0].content,'Old');assert.match(notices[0],/cancelled/);
+  deps.fail=false;click();
   assert.equal(JSON.parse(data['leaf-workspace-v1']).tabs[0].content,'Recovered');
-  assert.equal(Object.keys(data).filter(k=>k.startsWith('leaf-workspace-conflict-before-restore-')).length,1);
+  assert.equal(Object.keys(data).filter(k=>k.startsWith('leaf-workspace-conflict-before-restore-')).length,2);
+  assert.ok(Object.entries(data).some(([k,v])=>k.includes('before-restore-live-')&&JSON.parse(v).tabs[0].content==='Old'));
   assert.equal(modal.style.display,'none');
   assert.ok(notices.some(x=>x.includes('Recovered draft restored')));
 });
@@ -1882,4 +1885,21 @@ test('black theme font preset uses the same scroll-preserving typography path', 
   const document={body:{dataset:{},classList:{remove(){}}},documentElement:{dataset:{}},getElementById:id=>id==='settings-font-select'?select:{addEventListener(type,fn){change=fn}}};
   new Function('document','calls',"function nativeFontFamily(){return null}function applyDocumentTypography(styles){calls.push(styles)}function applyCustomColors(){}function clearCustomColors(){}function syncThemeUI(){}function updateAboutLinkColor(){}function saveSettings(){}"+source)(document,calls);
   change.call({value:'black'});assert.equal(select.value,"'iAWriterMonoS', monospace");assert.deepEqual(calls,[{'--editor-font':select.value,'--editor-weight':'700'}]);
+});
+
+test('close snapshots late input both before prompt and after a save resolves', async () => {
+  const code=between('async function closeTab(', "document.getElementById('btn-new-tab')");
+  const tab={id:1,name:'note.md',content:'old',dirty:false};
+  const notices=[];let prompts=0,phase=0;
+  const run=new Function('tabs','confirm','workspaceNotice',"let activeTabId=1,isDirty=false,phase=0;function switchTab(){}function saveActiveTabState(){tabs[0].content='late edit '+(++phase);tabs[0].dirty=true;isDirty=true}async function saveFile(){tabs[0].dirty=false;isDirty=false;return true}"+code+";return closeTab;")([tab],()=>{prompts++;return true},s=>notices.push(s));
+  await run(1);assert.equal(prompts,1);assert.equal(tab.content,'late edit 2');assert.equal(tab.dirty,true);assert.match(notices[0],/changed during saving/);
+});
+test('web save refuses stale disk bytes and unconfirmed browser downloads', async () => {
+  const code=between('async function saveFile()', '// When opening a file');
+  const bytes=new Uint8Array([65]),tab={id:1,content:'draft',dirty:true,webDiskBytes:bytes};
+  let writes=0,downloads=0,completed=0;const notices=[];
+  const handle={getFile:async()=>({arrayBuffer:async()=>new Uint8Array([66]).buffer}),createWritable:async()=>{writes++;throw Error('must not write')}};
+  const api=new Function('tab','handle','notices','Blob','download','complete',"const tabs=[tab],window={},document={getElementById:()=>({value:'note.md'}),createElement:()=>({click:download})},URL={createObjectURL:()=>'',revokeObjectURL(){}},setTimeout=()=>{};let activeTabId=1,fileHandle=handle,webSaveInProgress=false;const editor={value:'draft'};function getActiveTab(){return tab}function workspaceNotice(s){notices.push(s)}function webSaveTargetAvailable(){return true}function finishDocumentSave(){complete()}"+code+";return {saveFile,detach:()=>fileHandle=null};")(tab,handle,notices,Blob,()=>downloads++,()=>completed++);
+  assert.equal(await api.saveFile(),false);assert.equal(writes,0);assert.match(notices[0],/changed/);
+  api.detach();assert.equal(await api.saveFile(),false);assert.equal(downloads,1);assert.equal(completed,0);assert.equal(tab.dirty,true);
 });
