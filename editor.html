@@ -2430,6 +2430,8 @@ function showWebDocument(name,text,handle){
   if(!active||active.readonly||active.webSavePending||active.handle||active.webOpened||active.name!=='untitled.txt'||isDirty||editor.value!=='')newTab();
   const tab=getActiveTab();
   if(typeof documentScrollRevision!=='undefined')documentScrollRevision++;
+  // Match textarea's newline representation before creating a document baseline.
+  text=text.replace(/\r\n?/g,'\n');
   tab.name=name;tab.content=text;tab.handle=handle;tab.dirty=false;tab.readonly=false;tab.webOpened=true;
   editor.value=text;editor.readOnly=false;
   if(typeof resetDocumentEditHistory==='function')resetDocumentEditHistory(tab);
@@ -4517,7 +4519,7 @@ function restoreWorkspace(backupRaw = null) {
     if(typeof resetDocumentSplitWorkspace==='function')resetDocumentSplitWorkspace();
     tabs = stored.map(tab => ({
       id: tab.id, name: tab.name, label: tab.label || '',
-      browserTitle: tab.browserTitle || '', content: tab.content,
+      browserTitle: tab.browserTitle || '', content: tab.content.replace(/\r\n?/g,'\n'),
       handle: null, dirty: Boolean(tab.dirty), readonly: Boolean(tab.readonly), webOpened: Boolean(tab.webOpened)
     }));
     activeTabId = tabs.some(tab => tab.id === data.activeTabId)
