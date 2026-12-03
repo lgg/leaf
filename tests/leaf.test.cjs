@@ -151,10 +151,16 @@ test('autosave is bounded, avoids duplicate writes and isolates a conflicting wi
     listeners:{},id:'second'};
   const b = make(second);
   b.persistWorkspace();
-  assert.ok(data['leaf-workspace-v1'].includes('second window'));
-  first.listeners.storage({key:'leaf-workspace-v1',newValue:data['leaf-workspace-v1']});
-  assert.ok(data['leaf-workspace-conflict-first']);
-  assert.ok(data['leaf-workspace-v1'].includes('second window'));
+  assert.ok(data['leaf-workspace-v1'].includes('before'));
+  assert.ok(data['leaf-workspace-conflict-second'].includes('second window'));
+  // An external deletion must not be mistaken for a durable unchanged save.
+  delete data['leaf-workspace-conflict-second'];
+  assert.equal(b.persistWorkspace(),true);
+  assert.ok(data['leaf-workspace-conflict-second'].includes('second window'));
+  delete data['leaf-workspace-v1'];
+  assert.equal(a.persistWorkspace(),true);
+  assert.ok(data['leaf-workspace-conflict-first'].includes('before'));
+  assert.equal(data['leaf-workspace-v1'],undefined);
 });
 
 test('restoring workspace keeps independent labels, filenames and active tab', () => {
@@ -1463,9 +1469,9 @@ test('web saves reject overlapping operations on the same tab and release the gu
     code+";return saveFile;")(tabs,tab,()=>{calls++;return picker()},Blob);
   const first=save();
   assert.equal(await save(),false);assert.equal(calls,1);
-  complete({name:'note.md',createWritable:async()=>({write:async()=>{},close:async()=>{}})});
+  complete({name:'note.md',getFile:async()=>({arrayBuffer:async()=>new Blob(['draft']).arrayBuffer()}),createWritable:async()=>({write:async()=>{},close:async()=>{}})});
   assert.equal(await first,true);assert.equal(tab.webSavePending,false);
-  const second=save();complete({name:'note.md',createWritable:async()=>({write:async()=>{},close:async()=>{}})});
+  const second=save();complete({name:'note.md',getFile:async()=>({arrayBuffer:async()=>new Blob(['draft']).arrayBuffer()}),createWritable:async()=>({write:async()=>{},close:async()=>{}})});
   assert.equal(await second,true);assert.equal(calls,2);
 });
 test('editor and split mirrors use the same configured font weight', () => {
@@ -1921,4 +1927,20 @@ test('web save aborts staged bytes if disk changes during writing', async () => 
   const handle={getFile:async()=>({arrayBuffer:async()=>new Uint8Array([++reads===1?65:66]).buffer}),createWritable:async()=>({write:async()=>{},abort:async()=>{aborts++},close:async()=>{closes++}})};
   const save=new Function('tab','handle','notices','Blob',"const tabs=[tab],window={},document={getElementById:()=>({value:'note.md'})};let activeTabId=1,fileHandle=handle,webSaveInProgress=false,webOpenInProgress=false;const editor={value:'draft'};function getActiveTab(){return tab}function workspaceNotice(s){notices.push(s)}function webSaveTargetAvailable(){return true}function finishDocumentSave(){throw Error('must not save')}"+code+";return saveFile;")(tab,handle,notices,Blob);
   assert.equal(await save(),false);assert.equal(aborts,1);assert.equal(closes,0);assert.equal(tab.dirty,true);assert.match(notices[0],/changed during saving/);
+});
+
+test('malformed workspace cannot partially restore or discard another document', () => {
+  const code=between('function restoreWorkspace(', 'function availableWorkspaceRecoveries()');
+  const current={id:1,name:'live.md',content:'live unsaved',dirty:true};
+  const source={tabs:[{id:2,name:'valid.md',content:'valid'},{id:2,name:'other.md',content:'other unique body'}]};
+  const api=new Function('current','source',"let tabs=[current],activeTabId=1;const WORKSPACE_KEY='primary',localStorage={getItem:()=>JSON.stringify(source)};function resetDocumentSplitWorkspace(){throw Error('must not reset')}"+code+";return {restoreWorkspace,state:()=>tabs};")(current,source);
+  assert.equal(api.restoreWorkspace(),false);assert.equal(api.state()[0],current);
+});
+test('web save readback mismatch does not mark the document saved or allow closing', async () => {
+  const code=between('async function saveFile()', '// When opening a file');
+  const tab={id:1,content:'draft',dirty:true,webDiskBytes:new Uint8Array([65]),savedText:'A'};
+  let reads=0,finished=0,closes=0;const notices=[];
+  const handle={getFile:async()=>({arrayBuffer:async()=>new Uint8Array([++reads<=2?65:66]).buffer}),createWritable:async()=>({write:async()=>{},abort:async()=>{},close:async()=>{closes++}})};
+  const save=new Function('tab','handle','notices','Blob','complete',"const tabs=[tab],window={},document={getElementById:()=>({value:'note.md'})};let activeTabId=1,fileHandle=handle,webSaveInProgress=false,webOpenInProgress=false;const editor={value:'draft'};function getActiveTab(){return tab}function workspaceNotice(s){notices.push(s)}function webSaveTargetAvailable(){return true}function finishDocumentSave(){complete()}"+code+";return saveFile;")(tab,handle,notices,Blob,()=>finished++);
+  assert.equal(await save(),false);assert.equal(closes,1);assert.equal(finished,0);assert.equal(tab.dirty,true);assert.match(notices[0],/changed after saving/);
 });
