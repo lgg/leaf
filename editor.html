@@ -1424,6 +1424,26 @@
   border-radius:4px; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   font-family:var(--ui-font); font-size:var(--ui-font-size); }
 
+
+/* Internal physical keyboard layout */
+#layout-indicator {
+  position:fixed; z-index:1490; display:grid; place-items:center;
+  min-width:38px; min-height:32px; padding:4px 8px; border:1px solid var(--border);
+  border-radius:8px; background:var(--surface); color:var(--text);
+  font-family:var(--ui-font, sans-serif); font-size:11px; font-weight:600;
+  letter-spacing:.06em; cursor:pointer; touch-action:manipulation;
+}
+#layout-indicator[hidden], #layout-options[hidden] {display:none!important;}
+#layout-indicator[data-vertical="top"] {top:calc(var(--layout-view-top, 0px) + max(58px, env(safe-area-inset-top, 0px)));}
+#layout-indicator[data-vertical="bottom"] {bottom:calc(var(--layout-view-bottom, 0px) + max(48px, env(safe-area-inset-bottom, 0px)));}
+#layout-indicator[data-horizontal="left"] {left:max(12px, env(safe-area-inset-left, 0px));}
+#layout-indicator[data-horizontal="right"] {right:max(12px, env(safe-area-inset-right, 0px));}
+#layout-indicator:focus-visible, #layout-record:focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
+#layout-options .settings-row {flex-wrap:wrap;}
+#layout-options .layout-help {font-size:12px;line-height:1.45;color:var(--text);opacity:.75;margin:4px 0 10px;}
+#layout-options button, #layout-options select {max-width:100%;}
+#layout-record[aria-pressed="true"] {outline:2px solid var(--accent);}
+
 </style>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Inconsolata:wght@400;500&family=Share+Tech+Mono&family=Roboto+Mono:wght@400;500&family=Open+Sans:wght@400;500&display=swap" rel="stylesheet">
 </head>
@@ -1708,6 +1728,33 @@
         <input type="checkbox" id="chk-smart-punct">
         <label for="chk-smart-punct">smart punctuation</label>
       </div>
+      <h4 class="settings-mini-heading settings-mini-divider">physical keyboard layout</h4>
+      <div class="settings-row">
+        <input type="checkbox" id="chk-internal-layout">
+        <label for="chk-internal-layout">use internal English / Russian layout</label>
+      </div>
+      <div id="layout-options" hidden>
+        <p class="layout-help">Optional workaround for hardware keyboards. Leaf remaps physical keys only in the editor; the Android/system keyboard language is unchanged.</p>
+        <div class="settings-row">
+          <span id="layout-hotkey-label">switch shortcut</span>
+          <button type="button" id="layout-record" aria-labelledby="layout-hotkey-label layout-record" aria-pressed="false">Ctrl + Space</button>
+          <button type="button" id="layout-reset">reset</button>
+        </div>
+        <p class="layout-help" id="layout-record-status" aria-live="polite">Click the shortcut, then press a key or combination. Esc cancels. Avoid ordinary typing keys and existing editing shortcuts.</p>
+        <div class="settings-row">
+          <input type="checkbox" id="chk-layout-hide">
+          <label for="chk-layout-hide">hide floating language switcher</label>
+        </div>
+        <div class="settings-row">
+          <label for="layout-vertical">vertical position</label>
+          <select id="layout-vertical"><option value="top">top</option><option value="bottom" selected>bottom</option></select>
+        </div>
+        <div class="settings-row">
+          <label for="layout-horizontal">horizontal position</label>
+          <select id="layout-horizontal"><option value="left">left</option><option value="right" selected>right</option></select>
+        </div>
+      </div>
+
     </section>
     <section id="settings-panel-mobile" class="settings-page" role="tabpanel" aria-labelledby="settings-tab-mobile" hidden>
       <h4 class="mobile-settings-label">Mobile display</h4>
@@ -1778,6 +1825,7 @@
   </div>
 </div>
 
+<button id="layout-indicator" type="button" hidden aria-label="Switch language">EN</button>
 <script>
 const README_CONTENT = `# Leaf — distraction-free Markdown editor
 
@@ -5491,6 +5539,189 @@ if (!isLeafNativeDesktop() && 'serviceWorker' in navigator &&
       });
   });
 }
+
+
+// ── Optional internal physical keyboard layout ───────────────────
+(() => {
+  const LAYOUT_SETTINGS_KEY = 'leaf-internal-layout-v1';
+  const DEFAULT_LAYOUT_SHORTCUT = Object.freeze({code:'Space',ctrl:true,shift:false,alt:false,meta:false});
+  const layoutMaps={EN:{},RU:{}};
+  const enLetters='qwertyuiopasdfghjklzxcvbnm',ruLetters='йцукенгшщзфывапролдячсмить';
+  for(let i=0;i<enLetters.length;i++){
+    const en=enLetters[i],ru=ruLetters[i],code='Key'+en.toUpperCase();
+    layoutMaps.EN[code]=[en,en.toUpperCase(),true];
+    layoutMaps.RU[code]=[ru,ru.toUpperCase(),true];
+  }
+  const pairs={
+    Backquote:[['\x60','~'],['ё','Ё',true]],Minus:[['-','_'],['-','_']],
+    Equal:[['=','+'],['=','+']],BracketLeft:[['[','{'],['х','Х',true]],
+    BracketRight:[[']','}'],['ъ','Ъ',true]],Backslash:[['\\','|'],['\\','/']],
+    Semicolon:[[';',':'],['ж','Ж',true]],Quote:[["'",'"'],['э','Э',true]],
+    Comma:[[',','<'],['б','Б',true]],Period:[['.','>'],['ю','Ю',true]],
+    Slash:[['/','?'],['.',',']],IntlBackslash:[['\\','|'],['\\','/']]
+  };
+  for(const [code,[en,ru]] of Object.entries(pairs)){layoutMaps.EN[code]=en;layoutMaps.RU[code]=ru;}
+  const enShift=['!','@','#','$','%','^','&','*','(',')'],ruShift=['!','"','№',';','%',':','?','*','(',')'];
+  for(let i=1;i<=10;i++){
+    const digit=String(i%10);
+    layoutMaps.EN['Digit'+digit]=[digit,enShift[i-1]];
+    layoutMaps.RU['Digit'+digit]=[digit,ruShift[i-1]];
+  }
+  function layoutModifiers(e){return {ctrl:!!e.ctrlKey,shift:!!e.shiftKey,alt:!!e.altKey,meta:!!e.metaKey};}
+  function sameLayoutModifiers(a,b){return ['ctrl','shift','alt','meta'].every(k=>a[k]===b[k]);}
+  function isLayoutModifier(e){return ['Control','Shift','Alt','Meta'].includes(e.key);}
+  function hasLayoutModifier(e){return e.ctrl||e.shift||e.alt||e.meta;}
+  function normalizeLayoutShortcut(value){
+    if(!value||typeof value.code!=='string'||value.code.length>80||!value.code||
+      ['Escape','Unidentified','Dead','Process'].includes(value.code)||
+      !['ctrl','shift','alt','meta'].every(k=>typeof value[k]==='boolean'))return {...DEFAULT_LAYOUT_SHORTCUT};
+    if(value.code==='Modifiers'&&!hasLayoutModifier(value))return {...DEFAULT_LAYOUT_SHORTCUT};
+    return {code:value.code,ctrl:value.ctrl,shift:value.shift,alt:value.alt,meta:value.meta};
+  }
+  function normalizeLayoutSettings(value){
+    const s=value&&typeof value==='object'?value:{};
+    return {enabled:s.enabled===true,language:s.language==='RU'?'RU':'EN',
+      hide:s.hide===true,vertical:s.vertical==='top'?'top':'bottom',
+      horizontal:s.horizontal==='left'?'left':'right',shortcut:normalizeLayoutShortcut(s.shortcut)};
+  }
+  function layoutShortcutFromEvent(e){
+    if(e.isComposing||e.keyCode===229||e.getModifierState?.('AltGraph')||
+      ['Escape','Unidentified','Dead','Process','AltGraph'].includes(e.key))return null;
+    const modifiers=layoutModifiers(e);
+    if(isLayoutModifier(e))return hasLayoutModifier(modifiers)?{code:'Modifiers',...modifiers}:null;
+    const code=e.code&&e.code!=='Unidentified'?e.code:(e.key?'key:'+e.key:'');
+    return code&&code.length<=80?{code,...modifiers}:null;
+  }
+  function layoutShortcutMatches(e,shortcut){
+    const candidate=layoutShortcutFromEvent(e);
+    return candidate!==null&&candidate.code!=='Modifiers'&&candidate.code===shortcut.code&&sameLayoutModifiers(candidate,shortcut);
+  }
+  function layoutShortcutLabel(shortcut){
+    const parts=[];
+    for(const [k,label] of [['ctrl','Ctrl'],['alt','Alt'],['shift','Shift'],['meta','Meta']])if(shortcut[k])parts.push(label);
+    if(shortcut.code!=='Modifiers'){
+      const code=shortcut.code;
+      parts.push(code.startsWith('key:')?(code.slice(4)===' '?'Space':code.slice(4)):
+        /^Key[A-Z]$/.test(code)?code.slice(3):/^Digit[0-9]$/.test(code)?code.slice(5):code);
+    }
+    return parts.join(' + ');
+  }
+  function mappedLayoutCharacter(e,language){
+    if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.keyCode===229||
+       e.getModifierState?.('AltGraph')||typeof e.key!=='string'||Array.from(e.key).length!==1)return null;
+    const pair=Object.hasOwn(layoutMaps[language],e.code)?layoutMaps[language][e.code]:null;
+    if(!pair)return null;
+    const upper=pair[2]?(!!e.shiftKey!==!!e.getModifierState?.('CapsLock')):!!e.shiftKey;
+    return pair[upper?1:0];
+  }
+  // ── Internal layout UI and editor integration ──
+  const byId=id=>document.getElementById(id);
+  const indicator=byId('layout-indicator'), enabled=byId('chk-internal-layout'),
+    options=byId('layout-options'), record=byId('layout-record'), reset=byId('layout-reset'),
+    hide=byId('chk-layout-hide'), vertical=byId('layout-vertical'), horizontal=byId('layout-horizontal'),
+    status=byId('layout-record-status');
+  const idleMessage=status.textContent;
+  let stored=null;
+  try{stored=JSON.parse(localStorage.getItem(LAYOUT_SETTINGS_KEY));}catch(_){}
+  let state=normalizeLayoutSettings(stored), recording=false, recordChord=null, runtimeChord=null, storageWarning=false;
+  function persistLayout(){
+    try{localStorage.setItem(LAYOUT_SETTINGS_KEY,JSON.stringify(state));}
+    catch(_){if(!storageWarning){storageWarning=true;workspaceNotice('Keyboard layout preferences could not be saved.');}}
+  }
+  function renderLayout(){
+    enabled.checked=state.enabled;options.hidden=!state.enabled;hide.checked=state.hide;
+    vertical.value=state.vertical;horizontal.value=state.horizontal;
+    vertical.disabled=horizontal.disabled=state.hide;
+    record.textContent=recording?'Press a shortcut…':layoutShortcutLabel(state.shortcut);
+    record.setAttribute('aria-pressed',String(recording));
+    indicator.hidden=!state.enabled||state.hide;
+    indicator.textContent=state.language;
+    indicator.dataset.vertical=state.vertical;indicator.dataset.horizontal=state.horizontal;
+    indicator.setAttribute('aria-label','Switch language (current: '+state.language+')');
+    indicator.title='Switch language · '+layoutShortcutLabel(state.shortcut);
+  }
+  function changeLayout(){state.language=state.language==='EN'?'RU':'EN';renderLayout();persistLayout();}
+  function stopRecording(message=idleMessage){recording=false;recordChord=null;status.textContent=message;renderLayout();}
+  function acceptShortcut(shortcut){
+    state.shortcut=normalizeLayoutShortcut(shortcut);runtimeChord=null;
+    stopRecording('Saved: '+layoutShortcutLabel(state.shortcut));persistLayout();
+  }
+  function consume(e){if(e.cancelable)e.preventDefault();e.stopImmediatePropagation();}
+  enabled.addEventListener('change',()=>{state.enabled=enabled.checked;runtimeChord=null;stopRecording();persistLayout();});
+  hide.addEventListener('change',()=>{state.hide=hide.checked;renderLayout();persistLayout();});
+  vertical.addEventListener('change',()=>{state.vertical=vertical.value;renderLayout();persistLayout();});
+  horizontal.addEventListener('change',()=>{state.horizontal=horizontal.value;renderLayout();persistLayout();});
+  reset.addEventListener('click',()=>acceptShortcut(DEFAULT_LAYOUT_SHORTCUT));
+  record.addEventListener('click',()=>{
+    if(recording){stopRecording();return;}
+    recording=true;recordChord=null;status.textContent='Listening… press a key or combination. Esc cancels.';renderLayout();record.focus();
+  });
+  record.addEventListener('blur',()=>{if(recording)stopRecording();});
+  record.addEventListener('keydown',e=>{
+    if(!recording)return;
+    consume(e);
+    if(e.key==='Escape'){stopRecording('Shortcut unchanged.');return;}
+    if(e.repeat)return;
+    const shortcut=layoutShortcutFromEvent(e);
+    if(!shortcut){recordChord=null;return;}
+    if(shortcut.code==='Modifiers'){recordChord=shortcut;return;}
+    acceptShortcut(shortcut);
+  },true);
+  record.addEventListener('keyup',e=>{
+    if(!recording)return;
+    consume(e);
+    if(isLayoutModifier(e)&&recordChord)acceptShortcut(recordChord);
+  },true);
+  indicator.addEventListener('pointerdown',e=>{if(document.activeElement===editor&&e.cancelable)e.preventDefault();});
+  indicator.addEventListener('click',()=>{if(state.enabled)changeLayout();});
+  function positionLayout(){
+    const view=window.visualViewport;
+    const top=view?Math.max(0,view.offsetTop):0;
+    const bottom=view?Math.max(0,window.innerHeight-view.height-view.offsetTop):0;
+    indicator.style.setProperty('--layout-view-top',Math.round(top)+'px');
+    indicator.style.setProperty('--layout-view-bottom',Math.round(bottom)+'px');
+  }
+  window.visualViewport?.addEventListener('resize',positionLayout);
+  window.visualViewport?.addEventListener('scroll',positionLayout);
+  window.addEventListener('resize',positionLayout);
+  function layoutInputBlocked(e){
+    return !state.enabled||e.defaultPrevented||!e.cancelable||editor.readOnly||
+      e.isComposing||e.keyCode===229||e.getModifierState?.('AltGraph')||
+      Boolean(documentComposition&&!documentComposition.committed)||
+      byId('settings-overlay').style.display!=='none'||byId('about-overlay').style.display!=='none';
+  }
+  editor.addEventListener('blur',()=>{runtimeChord=null;});
+  editor.addEventListener('compositionstart',()=>{runtimeChord=null;});
+  editor.addEventListener('keydown',e=>{
+    if(layoutInputBlocked(e)){runtimeChord=null;return;}
+    if(isLayoutModifier(e)){
+      if(state.shortcut.code==='Modifiers'&&!e.repeat)runtimeChord=layoutShortcutFromEvent(e);
+      return;
+    }
+    runtimeChord=null;
+    if(layoutShortcutMatches(e,state.shortcut)){
+      consume(e);if(!e.repeat)changeLayout();return;
+    }
+    const ch=mappedLayoutCharacter(e,state.language);
+    if(ch===null||ch===e.key)return;
+    consume(e);
+    prepareDocumentEdit();
+    editor.setRangeText(ch,editor.selectionStart,editor.selectionEnd,'end');
+    let input;
+    try{input=new InputEvent('input',{bubbles:true,data:ch,inputType:'insertText'});}
+    catch(_){input=new Event('input',{bubbles:true});}
+    editor.dispatchEvent(input);
+    updateCursor();updateSelection();
+  },true);
+  editor.addEventListener('keyup',e=>{
+    if(!isLayoutModifier(e)||!runtimeChord)return;
+    const chord=runtimeChord;runtimeChord=null;
+    if(!layoutInputBlocked(e)&&state.shortcut.code==='Modifiers'&&sameLayoutModifiers(chord,state.shortcut)){
+      consume(e);changeLayout();
+    }
+  },true);
+  renderLayout();positionLayout();
+})();
 
 </script>
 </body>

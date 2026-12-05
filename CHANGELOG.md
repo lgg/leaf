@@ -1,5 +1,9 @@
 # Leaf — fork changelog
 
+## Unreleased
+
+- Add an opt-in internal EN/RU physical keyboard layout, configurable by recording a shortcut, with a hideable floating language switcher and independent vertical/horizontal placement. Preserve normal system input when disabled and use Leaf's existing document history for remapped text.
+
 ## v1.13.3-lgg.1 — 2026-12-03 (Document and recovery safety)
 
 - Treat an IME composition as a document-owned undo transaction and ignore stale composing input after switching tabs. Cancel resize operations when pane ownership changes.

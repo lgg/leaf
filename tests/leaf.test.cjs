@@ -619,7 +619,7 @@ test('valid custom HEX input saves the choice; invalid input does not', () => {
 
 test('GitHub Pages service worker prefers fresh HTML and keeps an offline fallback', () => {
   const sw=fs.readFileSync(path.join(__dirname,'..','sw.js'),'utf8');
-  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v24'"));
+  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v25'"));
   assert.ok(sw.includes("request.mode === 'navigate'"));
   assert.ok(sw.includes("fetch(request).then(response"));
   assert.ok(sw.includes("caches.match('./editor.html')"));
@@ -1989,4 +1989,39 @@ test('a concurrent primary overwrite cannot erase either browser draft journal',
   assert.equal(JSON.parse(data['leaf-workspace-conflict-a']).tabs[0].content,'draft A');
   assert.equal(JSON.parse(data['leaf-workspace-conflict-b']).tabs[0].content,'draft B');
   assert.equal(JSON.parse(data['leaf-workspace-v1']).tabs[0].content,'draft A');
+});
+
+
+test('internal keyboard layout defaults off, records shortcuts and remaps only eligible physical keys', () => {
+  const source=between("  const LAYOUT_SETTINGS_KEY = 'leaf-internal-layout-v1';", '  // ── Internal layout UI and editor integration ──');
+  const api=new Function(source+';return {normalizeLayoutSettings,layoutShortcutFromEvent,layoutShortcutMatches,layoutShortcutLabel,mappedLayoutCharacter,sameLayoutModifiers};')();
+  const event=(code,key,mods={})=>({code,key,ctrlKey:false,shiftKey:false,altKey:false,metaKey:false,isComposing:false,getModifierState:k=>k==='CapsLock'?!!mods.caps:k==='AltGraph'?!!mods.altGraph:false,...mods});
+  const s=api.normalizeLayoutSettings(null);
+  assert.deepEqual(s,{enabled:false,language:'EN',hide:false,vertical:'bottom',horizontal:'right',shortcut:{code:'Space',ctrl:true,shift:false,alt:false,meta:false}});
+  assert.equal(api.layoutShortcutLabel(s.shortcut),'Ctrl + Space');
+  assert.equal(api.layoutShortcutMatches(event('Space',' ',{ctrlKey:true}),s.shortcut),true);
+  assert.equal(api.layoutShortcutMatches(event('Space',' ',{ctrlKey:true,shiftKey:true}),s.shortcut),false);
+  assert.equal(api.layoutShortcutMatches(event('Space',' ',{ctrlKey:true,isComposing:true}),s.shortcut),false);
+  const f8=api.layoutShortcutFromEvent(event('F8','F8'));
+  assert.equal(api.layoutShortcutMatches(event('F8','F8'),f8),true);
+  const chord=api.layoutShortcutFromEvent(event('ShiftLeft','Shift',{altKey:true,shiftKey:true}));
+  assert.equal(api.layoutShortcutLabel(chord),'Alt + Shift');
+  assert.equal(api.layoutShortcutFromEvent(event('Escape','Escape')),null);
+  const mapped=(code,key,language,mods)=>api.mappedLayoutCharacter(event(code,key,mods),language);
+  assert.equal(mapped('KeyT','е','EN'),'t');
+  assert.equal(mapped('KeyT','t','RU'),'е');
+  assert.equal(mapped('KeyT','t','RU',{shiftKey:true}),'Е');
+  assert.equal(mapped('KeyT','t','RU',{caps:true,shiftKey:true}),'е');
+  assert.equal(mapped('Backquote','\x60','RU'),'ё');
+  assert.equal(mapped('Digit3','3','RU',{shiftKey:true}),'№');
+  assert.equal(mapped('Slash','/','RU',{shiftKey:true}),',');
+  assert.equal(mapped('KeyT','t','RU',{ctrlKey:true}),null);
+  assert.equal(mapped('KeyT','t','RU',{altGraph:true}),null);
+  assert.equal(mapped('KeyT','t','RU',{isComposing:true}),null);
+  assert.equal(mapped('KeyT','Dead','RU'),null);
+  assert.equal(mapped('Backspace','Backspace','RU'),null);
+  assert.deepEqual(api.normalizeLayoutSettings({enabled:true,language:'RU',hide:true,vertical:'top',horizontal:'left',shortcut:f8}),
+    {enabled:true,language:'RU',hide:true,vertical:'top',horizontal:'left',shortcut:f8});
+  assert.equal(api.normalizeLayoutSettings({enabled:'true',shortcut:{code:'Escape'}}).enabled,false);
+  assert.equal(api.normalizeLayoutSettings({shortcut:{code:'Escape'}}).shortcut.code,'Space');
 });
