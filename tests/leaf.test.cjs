@@ -619,7 +619,7 @@ test('valid custom HEX input saves the choice; invalid input does not', () => {
 
 test('GitHub Pages service worker prefers fresh HTML and keeps an offline fallback', () => {
   const sw=fs.readFileSync(path.join(__dirname,'..','sw.js'),'utf8');
-  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v24'"));
+  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v25'"));
   assert.ok(sw.includes("request.mode === 'navigate'"));
   assert.ok(sw.includes("fetch(request).then(response"));
   assert.ok(sw.includes("caches.match('./editor.html')"));
@@ -1989,4 +1989,99 @@ test('a concurrent primary overwrite cannot erase either browser draft journal',
   assert.equal(JSON.parse(data['leaf-workspace-conflict-a']).tabs[0].content,'draft A');
   assert.equal(JSON.parse(data['leaf-workspace-conflict-b']).tabs[0].content,'draft B');
   assert.equal(JSON.parse(data['leaf-workspace-v1']).tabs[0].content,'draft A');
+});
+
+
+test('internal keyboard layout defaults off, records shortcuts and remaps only eligible physical keys', () => {
+  const source=between("  const LAYOUT_SETTINGS_KEY = 'leaf-internal-layout-v1';", '  // ── Internal layout UI and editor integration ──');
+  const api=new Function(source+';return {normalizeLayoutSettings,layoutShortcutFromEvent,layoutShortcutMatches,layoutShortcutLabel,mappedLayoutCharacter,sameLayoutModifiers};')();
+  const event=(code,key,mods={})=>({code,key,ctrlKey:false,shiftKey:false,altKey:false,metaKey:false,isComposing:false,getModifierState:k=>k==='CapsLock'?!!mods.caps:k==='AltGraph'?!!mods.altGraph:false,...mods});
+  const s=api.normalizeLayoutSettings(null);
+  assert.deepEqual(s,{enabled:false,language:'EN',hide:false,vertical:'bottom',horizontal:'right',shortcut:{code:'Space',ctrl:true,shift:false,alt:false,meta:false}});
+  assert.equal(api.layoutShortcutLabel(s.shortcut),'Ctrl + Space');
+  assert.equal(api.layoutShortcutMatches(event('Space',' ',{ctrlKey:true}),s.shortcut),true);
+  assert.equal(api.layoutShortcutMatches(event('Space',' ',{ctrlKey:true,shiftKey:true}),s.shortcut),false);
+  assert.equal(api.layoutShortcutMatches(event('Space',' ',{ctrlKey:true,isComposing:true}),s.shortcut),false);
+  const f8=api.layoutShortcutFromEvent(event('F8','F8'));
+  assert.equal(api.layoutShortcutMatches(event('F8','F8'),f8),true);
+  const chord=api.layoutShortcutFromEvent(event('ShiftLeft','Shift',{altKey:true,shiftKey:true}));
+  assert.equal(api.layoutShortcutLabel(chord),'Alt + Shift');
+  assert.equal(api.layoutShortcutFromEvent(event('Escape','Escape')),null);
+  const mapped=(code,key,language,mods)=>api.mappedLayoutCharacter(event(code,key,mods),language);
+  assert.equal(mapped('KeyT','е','EN'),'t');
+  assert.equal(mapped('KeyT','t','RU'),'е');
+  assert.equal(mapped('KeyT','t','RU',{shiftKey:true}),'Е');
+  assert.equal(mapped('KeyT','t','RU',{caps:true,shiftKey:true}),'е');
+  assert.equal(mapped('Backquote','\x60','RU'),'ё');
+  assert.equal(mapped('Digit3','3','RU',{shiftKey:true}),'№');
+  assert.equal(mapped('Slash','/','RU',{shiftKey:true}),',');
+  assert.equal(mapped('KeyT','t','RU',{ctrlKey:true}),null);
+  assert.equal(mapped('KeyT','t','RU',{altGraph:true}),null);
+  assert.equal(mapped('KeyT','t','RU',{isComposing:true}),null);
+  assert.equal(mapped('KeyT','Dead','RU'),null);
+  assert.equal(mapped('Backspace','Backspace','RU'),null);
+  assert.deepEqual(api.normalizeLayoutSettings({enabled:true,language:'RU',hide:true,vertical:'top',horizontal:'left',shortcut:f8}),
+    {enabled:true,language:'RU',hide:true,vertical:'top',horizontal:'left',shortcut:f8});
+  assert.equal(api.normalizeLayoutSettings({enabled:'true',shortcut:{code:'Escape'}}).enabled,false);
+  assert.equal(api.normalizeLayoutSettings({shortcut:{code:'Escape'}}).shortcut.code,'Space');
+});
+
+
+test('internal keyboard editor integration handles remapping, shortcut capture, persistence and hiding', () => {
+  const source=between('// ── Optional internal physical keyboard layout','// ── Mobile writing mode: no permanent chrome');
+  const storage={}, nodes={}, edits=[], listeners={};
+  function node(id){
+    if(nodes[id])return nodes[id];
+    const events={};
+    const n={id,checked:false,hidden:false,disabled:false,textContent:'help',value:'',dataset:{},
+      style:{display:'none',setProperty(k,v){this[k]=v}},
+      setAttribute(k,v){this[k]=v},addEventListener(k,fn){(events[k]??=[]).push(fn)},
+      fire(k,e={}){for(const fn of events[k]||[])fn(e)},focus(){}};
+    return nodes[id]=n;
+  }
+  const editor=node('editor');
+  Object.assign(editor,{value:'abc',selectionStart:1,selectionEnd:2,readOnly:false,
+    setRangeText(ch,a,b){this.value=this.value.slice(0,a)+ch+this.value.slice(b);this.selectionStart=this.selectionEnd=a+ch.length},
+    dispatchEvent(e){edits.push([e.type,e.data,this.value])}});
+  const doc={getElementById:node,activeElement:editor},win={innerHeight:900,addEventListener(k,fn){listeners[k]=fn}};
+  let prepared=0;
+  class Input{constructor(type,props){this.type=type;Object.assign(this,props)}}
+  new Function('document','window','editor','localStorage','InputEvent','prepareDocumentEdit','updateCursor','updateSelection','workspaceNotice',
+    'let documentComposition=null;'+source)(doc,win,editor,{getItem:k=>storage[k]||null,setItem(k,v){storage[k]=v}},Input,()=>prepared++,()=>{},()=>{},()=>{});
+  const indicator=node('layout-indicator'), enabled=node('chk-internal-layout'), hide=node('chk-layout-hide'), record=node('layout-record');
+  const key=(code,k,mods={})=>({code,key:k,ctrlKey:false,altKey:false,shiftKey:false,metaKey:false,isComposing:false,repeat:false,cancelable:true,defaultPrevented:false,
+    preventDefault(){this.defaultPrevented=true},stopImmediatePropagation(){this.stopped=true},getModifierState(){return false},...mods});
+  const press=(code,k,mods)=>{const event=key(code,k,mods);editor.fire('keydown',event);return event};
+  assert.equal(enabled.checked,false);assert.equal(indicator.hidden,true);
+  assert.equal(press('KeyT','е').defaultPrevented,false);assert.equal(prepared,0);
+  enabled.checked=true;enabled.fire('change');
+  assert.equal(indicator.hidden,false);assert.equal(indicator.textContent,'EN');
+  assert.equal(press('KeyT','е').defaultPrevented,true);
+  assert.equal(editor.value,'atc');assert.equal(prepared,1);assert.deepEqual(edits,[['input','t','atc']]);
+  assert.equal(press('Space',' ',{ctrlKey:true}).defaultPrevented,true);assert.equal(indicator.textContent,'RU');
+  press('Space',' ',{ctrlKey:true,repeat:true});assert.equal(indicator.textContent,'RU');
+  assert.equal(press('KeyT','е').defaultPrevented,false);assert.equal(prepared,1);
+  assert.equal(press('KeyT','t',{isComposing:true}).defaultPrevented,false);
+  assert.equal(press('KeyZ','z',{ctrlKey:true}).defaultPrevented,false);
+  editor.readOnly=true;assert.equal(press('KeyT','t').defaultPrevented,false);editor.readOnly=false;
+  record.fire('click');const f8=key('F8','F8');record.fire('keydown',f8);
+  assert.equal(f8.defaultPrevented,true);assert.equal(record.textContent,'F8');
+  assert.equal(press('Space',' ',{ctrlKey:true}).defaultPrevented,false);
+  assert.equal(press('F8','F8').defaultPrevented,true);assert.equal(indicator.textContent,'EN');
+  record.fire('click');record.fire('keydown',key('Escape','Escape'));assert.equal(record.textContent,'F8');
+  record.fire('click');record.fire('keydown',key('AltLeft','Alt',{altKey:true}));
+  record.fire('keydown',key('ShiftLeft','Shift',{altKey:true,shiftKey:true}));
+  record.fire('keyup',key('ShiftLeft','Shift',{altKey:true}));
+  assert.equal(record.textContent,'Alt + Shift');
+  press('AltLeft','Alt',{altKey:true});press('ShiftLeft','Shift',{altKey:true,shiftKey:true});
+  editor.fire('keyup',key('ShiftLeft','Shift',{altKey:true}));assert.equal(indicator.textContent,'RU');
+  press('AltLeft','Alt',{altKey:true});press('ShiftLeft','Shift',{altKey:true,shiftKey:true});press('KeyX','X',{altKey:true,shiftKey:true});
+  editor.fire('keyup',key('ShiftLeft','Shift',{altKey:true}));assert.equal(indicator.textContent,'RU');
+  const v=node('layout-vertical'),h=node('layout-horizontal');
+  v.value='top';v.fire('change');h.value='left';h.fire('change');
+  assert.equal(indicator.dataset.vertical,'top');assert.equal(indicator.dataset.horizontal,'left');
+  hide.checked=true;hide.fire('change');assert.equal(indicator.hidden,true);assert.equal(v.disabled,true);
+  const saved=JSON.parse(storage['leaf-internal-layout-v1']);
+  assert.equal(saved.enabled,true);assert.equal(saved.hide,true);assert.equal(saved.vertical,'top');assert.equal(saved.horizontal,'left');
+  enabled.checked=false;enabled.fire('change');assert.equal(press('KeyT','t').defaultPrevented,false);
 });

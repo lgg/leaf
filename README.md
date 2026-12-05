@@ -45,6 +45,8 @@ See [platform requirements and release policy](https://github.com/lgg/leaf/blob/
 
 ## Web editor and mobile PWA
 
+**Optional physical keyboard workaround:** Settings → Editor → Physical keyboard layout enables an internal EN/RU layout (off by default). Ctrl+Space is the default shortcut; click the shortcut to record a key or combination, or reset it. The floating language switcher is clickable, can be placed in any corner, or hidden independently. Preferences persist locally. This works only inside Leaf's editor; it does not change the OS keyboard language. Choose shortcuts delivered to the browser and avoid conflicts with existing editing shortcuts. Standard IME, paste, and system input are unchanged when the feature is disabled.
+
 - **Browser:** open [editor.html](https://lgg.github.io/leaf/editor.html). The standalone `editor.html` can also be downloaded and opened locally without a build step.
 - **iPhone/iPad:** Safari → Share → Add to Home Screen; select **Open as Web App** if offered.
 - **Android:** Chrome → **Install app** or **Add to Home Screen**.
