@@ -68,7 +68,7 @@ test('empty-page placeholder can be hidden or restored', () => {
 });
 
 test('ZIP export keeps Unicode text and avoids duplicate Markdown filenames', async () => {
-  const source = between('function getMarkdownExportEntries(', 'function exportAllMarkdown()');
+  const source = between('function getMarkdownExportEntries(', 'async function exportAllMarkdown()');
   const funcs = new Function('TextEncoder','Blob',source + ';return {getMarkdownExportEntries,makeMarkdownZip,zipCrc32};')(TextEncoder,Blob);
   assert.equal(funcs.zipCrc32(new TextEncoder().encode('123456789')), 0xcbf43926);
   const files = funcs.getMarkdownExportEntries([
@@ -2108,4 +2108,25 @@ test('status message cancellation prevents stale timers from overwriting the new
   assert.equal(document.getElementById('welcome-msg').textContent,'');
   const next=[...jobs.entries()][0];jobs.delete(next[0]);next[1].fn();
   assert.equal(document.getElementById('welcome-msg').textContent,'N');
+});
+
+test('Markdown preview preserves intraword underscores, titled links, nested lists and numbering',()=>{
+  const {parseMarkdown}=markdownSafetyMethods();
+  assert.equal(parseMarkdown('foo_bar_baz'),'<p>foo_bar_baz</p>');
+  assert.ok(parseMarkdown('[a](https://example.com "title")').includes('href="https://example.com" title="title"'));
+  assert.ok(parseMarkdown('[a](https://example.com/a(b(c)d)e)').includes('href="https://example.com/a(b(c)d)e"'));
+  assert.equal(parseMarkdown('3. third\n4. fourth'),'<ol start="3"><li>third</li><li>fourth</li></ol>');
+  assert.equal(parseMarkdown('- parent\n  - child\n- sibling'),'<ul><li>parent<ul><li>child</li></ul></li><li>sibling</li></ul>');
+  assert.ok(parseMarkdown('| a | b |\n| --- | --- |\n| 1 | 2 |').includes('<table>'));
+});
+test('document statistics avoid split arrays and reuse unchanged results',()=>{
+  const source=between('function countDocumentStats(', 'function updateStats()');
+  const count=new Function(source+';return countDocumentStats;')();
+  const first=count('one two\nthree  \n');assert.deepEqual(first,{words:3,lines:3});
+  assert.equal(count('one two\nthree  \n'),first);assert.deepEqual(count(''),{words:0,lines:1});
+});
+test('ZIP size limit is enforced before emitting an oversized archive',()=>{
+  const source=between('function getMarkdownExportEntries(', 'async function exportAllMarkdown()');
+  const make=new Function('TextEncoder','Blob',source+';return makeMarkdownZip;')(TextEncoder,Blob);
+  assert.throws(()=>make([{name:'a.md',content:'x'.repeat(200)}],128),/32 MB/);
 });

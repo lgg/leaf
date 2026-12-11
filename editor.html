@@ -2098,7 +2098,7 @@ function markdownTarget(value, image) {
 }
 function markdownInline(source, depth=0, allowLinks=true) {
   if(depth>=8)return markdownEscape(source);
-  const token=/\\(?<escaped>[\\\x60*_{}\[\]()#+.!~>-])|(?<ticks>\x60+)(?<code>[\s\S]*?)\k<ticks>|(?<image>!?)\[(?<label>[^\]\n]*)\]\((?<target>(?:[^()]|\([^()]*\))*?)\)|(?<marker>\*\*\*|\*\*|__|~~|\*|_)(?<formatted>[^\n]+?)\k<marker>/g;
+  const token=/\\(?<escaped>[\\\x60*_{}\[\]()#+.!~>-])|(?<ticks>\x60+)(?<code>[\s\S]*?)\k<ticks>|(?<image>!?)\[(?<label>[^\]\n]*)\]\((?<target>(?:[^()]|\((?:[^()]|\([^()]*\))*\))*?)\)|(?<marker>\*\*\*|\*\*|~~|\*|(?<![\p{L}\p{N}_])__|(?<![\p{L}\p{N}_])_)(?<formatted>[^\n]+?)\k<marker>/gu;
   let output='', cursor=0;
   for(const match of source.matchAll(token)){
     output+=markdownEscape(source.slice(cursor,match.index));
@@ -2108,10 +2108,15 @@ function markdownInline(source, depth=0, allowLinks=true) {
     if(g.ticks!==undefined){output+='<code>'+markdownEscape(g.code)+'</code>';continue;}
     if(g.image!==undefined){
       if(!allowLinks){output+=markdownEscape(match[0]);continue;}
-      if(g.image==='!')output+='<img alt="'+markdownAttr(g.label)+'" src="'+markdownTarget(g.target,true)+'" style="max-width:100%">';
-      else output+='<a href="'+markdownTarget(g.target,false)+'" target="_blank" rel="noopener noreferrer">'+markdownInline(g.label,depth+1,false)+'</a>';
+      const raw=g.target.trim();
+      const titled=raw.match(/^(\S+?)\s+["']([^"'\r\n]*)["']$/);
+      const destination=titled?titled[1]:raw;
+      const title=titled?' title="'+markdownAttr(titled[2])+'"':'';
+      if(g.image==='!')output+='<img alt="'+markdownAttr(g.label)+'" src="'+markdownTarget(destination,true)+'"'+title+' style="max-width:100%">';
+      else output+='<a href="'+markdownTarget(destination,false)+'"'+title+' target="_blank" rel="noopener noreferrer">'+markdownInline(g.label,depth+1,false)+'</a>';
       continue;
     }
+    if(g.marker.includes('_')&&/[\p{L}\p{N}_]/u.test(source[cursor]||'')){output+=markdownEscape(match[0]);continue;}
     const tags=g.marker==='***'?['<strong><em>','</em></strong>']:
       g.marker==='**'||g.marker==='__'?['<strong>','</strong>']:
       g.marker==='~~'?['<del>','</del>']:['<em>','</em>'];
@@ -2124,7 +2129,13 @@ function parseMarkdown(md) {
   const blocks=[];
   let paragraph=[], list=null, quote=[];
   function flushParagraph(){if(paragraph.length){blocks.push('<p>'+markdownInline(paragraph.join('\n'))+'</p>');paragraph=[];}}
-  function flushList(){if(list){blocks.push('<'+list.tag+'>'+list.items.map(item=>'<li>'+markdownInline(item)+'</li>').join('')+'</'+list.tag+'>');list=null;}}
+  function renderList(node,depth=0){
+    const start=node.tag==='ol'&&node.start!==1?' start="'+node.start+'"':'';
+    return '<'+node.tag+start+'>'+node.items.map(item=>'<li>'+markdownInline(item.text)+
+      (depth<16?item.children.map(child=>renderList(child,depth+1)).join(''):'')+'</li>').join('')+'</'+node.tag+'>';
+  }
+  let listStack=[];
+  function flushList(){if(list){blocks.push(renderList(list));list=null;listStack=[];}}
   function flushQuote(){if(quote.length){blocks.push('<blockquote>'+markdownInline(quote.join('\n'))+'</blockquote>');quote=[];}}
   function flush(){flushParagraph();flushList();flushQuote();}
   for(let i=0;i<lines.length;i++){
@@ -2142,16 +2153,53 @@ function parseMarkdown(md) {
     const heading=line.match(/^(#{1,6}) (.*)$/);
     if(heading){flush();const level=heading[1].length;blocks.push('<h'+level+'>'+markdownInline(heading[2])+'</h'+level+'>');continue;}
     if(/^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)){flush();blocks.push('<hr>');continue;}
+    const tableCells=value=>value.trim().replace(/^\||\|$/g,'').split(/(?<!\\)\|/).map(cell=>cell.trim());
+    if(line.includes('|')&&i+1<lines.length&&lines[i+1].includes('|')){
+      const headers=tableCells(line),separator=tableCells(lines[i+1]);
+      if(headers.length===separator.length&&headers.length>1&&separator.every(cell=>/^:?-{3,}:?$/.test(cell))){
+        flush();i++;
+        const rows=[];
+        while(i+1<lines.length&&lines[i+1].includes('|')&&lines[i+1].trim()){
+          const cells=tableCells(lines[i+1]);if(cells.length!==headers.length)break;
+          i++;rows.push('<tr>'+cells.map(cell=>'<td>'+markdownInline(cell)+'</td>').join('')+'</tr>');
+        }
+        blocks.push('<table><thead><tr>'+headers.map(cell=>'<th>'+markdownInline(cell)+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table>');continue;
+      }
+    }
     const quoted=line.match(/^> ?(.*)$/);
     if(quoted){flushParagraph();flushList();quote.push(quoted[1]);continue;}
-    const item=line.match(/^\s*(?:([-*+])|(\d+)\.) (.*)$/);
-    if(item){flushParagraph();flushQuote();const tag=item[2]?'ol':'ul';if(list&&list.tag!==tag)flushList();if(!list)list={tag,items:[]};list.items.push(item[3]);continue;}
+    const item=line.match(/^([ \t]*)(?:([-*+])|(\d{1,9})\.) (.*)$/);
+    if(item){
+      flushParagraph();flushQuote();
+      const indent=item[1].replace(/\t/g,'    ').length,tag=item[3]?'ol':'ul',start=item[3]?Number(item[3]):1;
+      while(listStack.length>1&&indent<listStack.at(-1).indent)listStack.pop();
+      if(list&&indent>listStack.at(-1).indent&&listStack.length<16){
+        const parent=listStack.at(-1),node={tag,start,indent,items:[]};
+        parent.items.at(-1).children.push(node);listStack.push(node);
+      }else if(list&&tag!==listStack.at(-1).tag){
+        if(listStack.length===1)flushList();
+        else{
+          listStack.pop();const parent=listStack.at(-1),node={tag,start,indent,items:[]};
+          parent.items.at(-1).children.push(node);listStack.push(node);
+        }
+      }
+      if(!list){list={tag,start,indent,items:[]};listStack=[list];}
+      listStack.at(-1).items.push({text:item[4],children:[]});continue;
+    }
     flushList();flushQuote();paragraph.push(line);
   }
   flush();return blocks.join('\n');
 }
 
-function renderPreview() { preview.innerHTML = parseMarkdown(editor.value); }
+function renderPreview() {
+  const value=editor.value;
+  if(renderPreview.lastValue===value)return;
+  // Bound DOM construction for very large documents without changing their text.
+  if(value.length>2*1024*1024){
+    preview.textContent='Preview is disabled for documents over 2 Mi UTF-16 code units. Editing and saving remain available.';
+  }else preview.innerHTML=parseMarkdown(value);
+  renderPreview.lastValue=value;
+}
 
 // ── Mode ─────────────────────────────────────────────────
 // ── Document-owned scroll positions ──────────────────────
@@ -2365,9 +2413,24 @@ document.addEventListener('keydown', e => {
   }
 });
 
+function countDocumentStats(text){
+  if(countDocumentStats.lastText===text)return countDocumentStats.lastResult;
+  let words=0,lines=1,inWord=false;
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(c==='\n')lines++;
+    const whitespace=/\s/.test(c);
+    if(!whitespace&&!inWord)words++;
+    inWord=!whitespace;
+  }
+  const result={words,lines};
+  countDocumentStats.lastText=text;countDocumentStats.lastResult=result;
+  return result;
+}
 function updateStats() {
   const text  = editor.value;
-  const words = text.trim()==='' ? 0 : text.trim().split(/\s+/).length;
+  const counts=countDocumentStats(text);
+  const words=counts.words;
   if (justPasted) {
     seedMilestones(words);
     justPasted = false;
@@ -2376,7 +2439,7 @@ function updateStats() {
   document.getElementById('char-count').textContent = `${text.length} char${text.length!==1?'s':''}`;
   checkMilestone(words);
   checkJustWriteRelease(words);
-  const lines = text==='' ? 1 : text.split('\n').length;
+  const lines=counts.lines;
   document.getElementById('line-count').textContent = `${lines} line${lines!==1?'s':''}`;
   const readEl = document.getElementById('read-time');
   if (document.getElementById('chk-show-readtime').checked && words >= 100) {
@@ -2737,7 +2800,7 @@ function zipCrc32(data) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function makeMarkdownZip(entries) {
+function makeMarkdownZip(entries, maxBytes=32*1024*1024) {
   if (entries.length > 65535) throw new Error('Too many Markdown files for a ZIP archive.');
   const encoder = new TextEncoder();
   const localChunks = [];
@@ -2749,6 +2812,7 @@ function makeMarkdownZip(entries) {
     const name = encoder.encode(entry.name);
     if(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(entry.content))
       throw new Error('Document contains an incomplete Unicode character: '+entry.name);
+    if(entry.content.length>maxBytes-offset)throw new Error('ZIP export exceeds the 32 MB limit. Export smaller groups of documents.');
     const data = encoder.encode(entry.content);
     if (name.length > 65535 || data.length > 0xffffffff) throw new Error('Document exceeds ZIP limits.');
     const crc = zipCrc32(data);
@@ -2784,6 +2848,7 @@ function makeMarkdownZip(entries) {
     centralChunks.push(central);
     offset += local.length + data.length;
     centralSize += central.length;
+    if(offset+centralSize+22>maxBytes)throw new Error('ZIP export exceeds the 32 MB limit. Export smaller groups of documents.');
     if (offset > 0xffffffff || centralSize > 0xffffffff) {
       throw new Error('Workspace is too large for a standard ZIP archive.');
     }
@@ -2800,22 +2865,49 @@ function makeMarkdownZip(entries) {
   return new Blob([...localChunks, ...centralChunks, end], { type: 'application/zip' });
 }
 
-function exportAllMarkdown() {
-  if (window.leafDesktop) return window.leafDesktop.exportZip();
+function createMarkdownZipWorker(entries){
+  if(typeof Worker!=='function')return Promise.reject(new Error('Background ZIP export is unavailable in this browser.'));
+  const source='const ZIP_CRC32_TABLE=Uint32Array.from('+JSON.stringify(Array.from(ZIP_CRC32_TABLE))+');\n'+
+    zipCrc32.toString()+'\n'+makeMarkdownZip.toString()+
+    '\nself.onmessage=async e=>{try{const bytes=await makeMarkdownZip(e.data).arrayBuffer();self.postMessage({bytes},[bytes]);}catch(error){self.postMessage({error:String(error.message||error)});}};';
+  return new Promise((resolve,reject)=>{
+    const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
+    let worker;
+    const finish=(error,bytes)=>{
+      if(worker)worker.terminate();
+      URL.revokeObjectURL(url);
+      if(error)reject(new Error(error));else resolve(bytes);
+    };
+    try{
+      worker=new Worker(url);
+      worker.onmessage=e=>finish(e.data.error,e.data.bytes);
+      worker.onerror=()=>finish('Background ZIP export failed.');
+      worker.onmessageerror=()=>finish('Background ZIP result could not be decoded.');
+      worker.postMessage(entries);
+    }catch(error){finish(String(error.message||error));}
+  });
+}
+async function exportAllMarkdown() {
+  if(exportAllMarkdown.busy)return false;
+  exportAllMarkdown.busy=true;
+  const button=document.getElementById('btn-export-all');
+  button.disabled=true;
+  try{
+    if(window.leafDesktop)return await window.leafDesktop.exportZip();
   saveActiveTabState(); // Capture the active document, including its last keystroke.
   const files = getMarkdownExportEntries(tabs);
-  if (!files.length) return;
-  try {
-    const zip = makeMarkdownZip(files);
-    const url = URL.createObjectURL(zip);
+    if(!files.length)return false;
+    const bytes=await createMarkdownZipWorker(files);
+    const url=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}));
     const link = document.createElement('a');
     link.href = url;
     link.download = 'leaf-markdown-files.zip';
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 3000);
   } catch (error) {
-    alert('Could not export the Markdown files: ' + error.message);
-  }
+    alert('Could not export the Markdown files: '+error.message);
+    return false;
+  }finally{exportAllMarkdown.busy=false;button.disabled=false;}
 }
 
 document.getElementById('btn-export-all').addEventListener('click', exportAllMarkdown);
@@ -3289,6 +3381,14 @@ function wrapSelection(before, after) {
 
 
 // ── Editor events ─────────────────────────────────────────
+function scheduleEditorAnalysis(){
+  if(scheduleEditorAnalysis.timer)clearTimeout(scheduleEditorAnalysis.timer);
+  scheduleEditorAnalysis.timer=setTimeout(()=>{
+    scheduleEditorAnalysis.timer=null;
+    updateStats();
+    if(currentMode!=='write')renderPreview();
+  },editor.value.length>65536?150:30);
+}
 // ── Cursor bottom padding ────────────────────────────────
 
 
@@ -3326,8 +3426,7 @@ editor.addEventListener('input', e => {
       if(pos>0&&val[pos-1]===ch)editor.setRangeText(curly, pos - 1, pos, 'end');
     }
   }
-  updateStats();
-  if (currentMode!=='write') renderPreview();
+  scheduleEditorAnalysis();
   if (autohideEnabled) {
     document.body.classList.add('toolbar-hidden');
     document.body.classList.remove('toolbar-peek');

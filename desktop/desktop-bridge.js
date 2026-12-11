@@ -234,9 +234,8 @@
     const files = getMarkdownExportEntries(tabs);
     if (!files.length) return false;
     try {
-      const blob = makeMarkdownZip(files);
-      const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
-      return !!(await invoke('desktop_export_zip', {bytes}));
+      const bytes=await createMarkdownZipWorker(files);
+      return !!(await invoke('desktop_export_zip',bytes));
     } catch (error) {
       alert('Could not export Markdown ZIP: ' + safeError(error));
       return false;
@@ -776,8 +775,10 @@
   document.body.inert=true;
   startupRestore=registerCloseProtection().then(()=>restore()).catch(error=>{
     restoring=true;
-    document.body.inert=false;
+    document.body.inert=true;
     editor.readOnly=true;
-    workspaceNotice('Leaf could not initialize safe window closing. Editing is disabled. Restart the application. '+safeError(error));
+    const message='Leaf could not initialize safe window closing. Editing is disabled. Restart the application. '+safeError(error);
+    workspaceNotice(message);
+    alert(message);
   });
 })();

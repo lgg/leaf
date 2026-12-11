@@ -624,8 +624,10 @@ async fn desktop_open_path(app: tauri::AppHandle, path: String) -> Result<Docume
 }
 
 #[tauri::command]
-async fn desktop_export_zip(app: tauri::AppHandle, bytes: Vec<u8>) -> Result<bool, String> {
-    if bytes.len() > 32 * 1024 * 1024 { return Err("ZIP export exceeds 32 MB.".into()); }
+async fn desktop_export_zip(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<bool, String> {
+    let tauri::ipc::InvokeBody::Raw(body)=request.body() else { return Err("ZIP export requires a binary payload.".into()); };
+    if body.len() > 32 * 1024 * 1024 { return Err("ZIP export exceeds 32 MB.".into()); }
+    let bytes=body.clone();
     let handle = app.clone();
     let picked = tauri::async_runtime::spawn_blocking(move || {
         handle.dialog().file().add_filter("ZIP archive", &["zip"])
