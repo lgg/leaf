@@ -150,9 +150,8 @@ fn open_regular_file(path: &Path) -> std::io::Result<(fs::File, fs::Metadata)> {
     Ok((file, after))
 }
 
-// The digest is bounded and computed from a validated open handle. The final
-// rename is atomic, but no portable compare-and-swap exists against writers
-// that do not coordinate with Leaf between this check and the replacement.
+// Hash a validated file handle. The replacement path separately preserves
+// the displaced bytes if an independent writer changes the file at commit time.
 fn read_revision_bounded(path: &Path) -> Result<String, String> {
     let (mut file, metadata) = open_regular_file(path)
         .map_err(|_| "Original file is no longer an accessible regular document. Use Save As.".to_string())?;
@@ -329,6 +328,9 @@ fn atomic_write_with_revision_guard(
 fn atomic_write_guarded(
     path: &Path, bytes: &[u8], expected_revision: Option<&str>, create_only: bool,
 ) -> Result<(), String> {
+    if let Some(expected)=expected_revision {
+        return replace_preserving_revision(path, bytes, expected, replace_with_backup);
+    }
     let parent = path.parent().ok_or("Invalid file location.")?;
     let mut temp = tempfile::NamedTempFile::new_in(parent)
         .map_err(|_| "Cannot create a temporary file beside the document.".to_string())?;
@@ -338,18 +340,84 @@ fn atomic_write_guarded(
     }
     temp.write_all(bytes).and_then(|_| temp.flush()).and_then(|_| temp.as_file().sync_all())
         .map_err(|_| "Could not fully write the temporary file.".to_string())?;
-    if let Some(expected) = expected_revision {
-        let current = read_revision_bounded(path)?;
-        if current != expected {
-            return Err("File changed during saving. Your draft is intact; use Save As.".into());
-        }
-    }
     if create_only {
         temp.persist_noclobber(path).map_err(|_| "Destination appeared or cannot be created. Your draft is intact; choose another path.".to_string())?;
     } else {
         temp.persist(path).map_err(|_| "Cannot replace the file. Check permissions, locks and available disk space.".to_string())?;
     }
     Ok(())
+}
+
+// Existing user documents are replaced using a platform primitive that retains
+// the actual displaced file. This is not a compare-and-swap: a concurrent
+// uncooperative writer may still win after replacement. Never discard an
+// unexpected displaced object or blindly roll it back over a third writer.
+fn replace_preserving_revision(
+    path: &Path, bytes: &[u8], expected: &str,
+    replace: impl FnOnce(&Path, &Path, &Path) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let parent=path.parent().ok_or("Invalid file location.")?;
+    let dir=tempfile::Builder::new().prefix(".leaf-save-").tempdir_in(parent)
+        .map_err(|_| "Cannot create a document recovery directory.".to_string())?;
+    let staged=dir.path().join("draft.md");
+    let backup=dir.path().join("displaced.md");
+    let (_,metadata)=open_regular_file(path)
+        .map_err(|_| "Original document is no longer a regular file. Use Save As.".to_string())?;
+    let mut output=fs::OpenOptions::new().write(true).create_new(true).open(&staged)
+        .map_err(|_| "Cannot create temporary document.".to_string())?;
+    output.write_all(bytes).and_then(|_| output.flush()).and_then(|_| output.set_permissions(metadata.permissions())).and_then(|_| output.sync_all())
+        .map_err(|_| "Could not write temporary document.".to_string())?;
+    drop(output);
+    if read_revision_bounded(path)?!=expected {
+        return Err("File changed during saving. Your draft is intact; use Save As.".into());
+    }
+    if replace(path,&staged,&backup).is_err(){
+        // ReplaceFileW may report failure after moving the original to backup.
+        // On any ambiguous failure retain both available paths for recovery.
+        let recovery=dir.keep();
+        return Err(format!("Document replacement did not complete. Draft/recovery files were retained in {}. Inspect the destination before retrying.",recovery.display()));
+    }
+    if read_revision_bounded(&backup).ok().as_deref()!=Some(expected) {
+        let recovery=dir.keep();
+        return Err(format!("An external change raced this save. The displaced file is preserved in {}. Your draft remains open. Inspect both versions; use Save As.",recovery.display()));
+    }
+    // A matching displaced revision can be removed; the new target is verified
+    // again by the caller before acknowledging success.
+    Ok(())
+}
+
+#[cfg(unix)]
+fn replace_with_backup(path: &Path, staged: &Path, backup: &Path) -> std::io::Result<()> {
+    use std::{ffi::CString,os::unix::ffi::OsStrExt};
+    // Stage and destination share a filesystem. Rename the private draft to
+    // the backup name before exchange; after exchange that name owns old bytes.
+    fs::rename(staged,backup)?;
+    let target=CString::new(path.as_os_str().as_bytes()).map_err(|_| std::io::ErrorKind::InvalidInput)?;
+    let other=CString::new(backup.as_os_str().as_bytes()).map_err(|_| std::io::ErrorKind::InvalidInput)?;
+    // SAFETY: both C strings are NUL terminated and alive for the syscall.
+    #[cfg(target_os="linux")]
+    let status=unsafe{libc::syscall(libc::SYS_renameat2,libc::AT_FDCWD,target.as_ptr(),libc::AT_FDCWD,other.as_ptr(),libc::RENAME_EXCHANGE)};
+    #[cfg(target_os="macos")]
+    let status=unsafe{libc::renamex_np(target.as_ptr(),other.as_ptr(),libc::RENAME_SWAP)};
+    #[cfg(not(any(target_os="linux",target_os="macos")))]
+    let status=-1;
+    if status==0{Ok(())}else{Err(std::io::Error::last_os_error())}
+}
+
+#[cfg(windows)]
+fn replace_with_backup(path: &Path, staged: &Path, backup: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name="Kernel32")]
+    extern "system" {
+        fn ReplaceFileW(replaced:*const u16,replacement:*const u16,backup:*const u16,
+            flags:u32,exclude:*mut std::ffi::c_void,reserved:*mut std::ffi::c_void)->i32;
+    }
+    let wide=|p:&Path|p.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<_>>();
+    let (target,source,displaced)=(wide(path),wide(staged),wide(backup));
+    // SAFETY: all buffers are NUL terminated, remain alive, and the optional
+    // reserved pointers are null. No merge/ACL errors are ignored.
+    let status=unsafe{ReplaceFileW(target.as_ptr(),source.as_ptr(),displaced.as_ptr(),0,std::ptr::null_mut(),std::ptr::null_mut())};
+    if status!=0{Ok(())}else{Err(std::io::Error::last_os_error())}
 }
 
 // Textarea editing normalizes newlines. Preserve existing Windows CRLF files.
@@ -639,8 +707,14 @@ async fn desktop_export_zip(app: tauri::AppHandle, request: tauri::ipc::Request<
             if path.extension().and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase()).as_deref() != Some("zip") {
                 return Err("Choose a .zip filename.".into());
             }
-            tauri::async_runtime::spawn_blocking(move || atomic_write(&path, &bytes)).await
-                .map_err(|_| "ZIP export interrupted.".to_string())??;
+            tauri::async_runtime::spawn_blocking(move || {
+                let (revision,create_only)=match fs::symlink_metadata(&path){
+                    Ok(_)=>(Some(read_revision_bounded(&path)?),false),
+                    Err(error) if error.kind()==std::io::ErrorKind::NotFound=>(None,true),
+                    Err(_)=>return Err("Cannot inspect the ZIP destination.".into()),
+                };
+                atomic_write_guarded(&path,&bytes,revision.as_deref(),create_only)
+            }).await.map_err(|_| "ZIP export interrupted.".to_string())??;
             Ok(true)
         }
         None => Ok(false),
@@ -1076,6 +1150,40 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "external replacement");
         // Failure leaves no temporary overwrite and preserves the newer file.
         assert_eq!(read_document(&path).unwrap().content, "external replacement");
+    }
+
+    #[test]
+    fn displacement_preserves_a_racing_external_revision() {
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("race.md");
+        fs::write(&path,b"original").unwrap();
+        let expected=read_revision_bounded(&path).unwrap();
+        let result=replace_preserving_revision(&path,b"my draft",&expected,|target,staged,backup|{
+            fs::write(target,b"racing external edit")?;
+            replace_with_backup(target,staged,backup)
+        });
+        assert!(result.is_err());
+        let retained=fs::read_dir(dir.path()).unwrap().filter_map(Result::ok)
+            .find(|entry|entry.file_name().to_string_lossy().starts_with(".leaf-save-")).unwrap();
+        assert_eq!(fs::read(retained.path().join("displaced.md")).unwrap(),b"racing external edit");
+        assert_eq!(fs::read(&path).unwrap(),b"my draft");
+    }
+
+    #[test]
+    fn ambiguous_replacement_failure_retains_the_original_and_staged_bytes() {
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("race.md");
+        fs::write(&path,b"original").unwrap();
+        let expected=read_revision_bounded(&path).unwrap();
+        let result=replace_preserving_revision(&path,b"my draft",&expected,|target,_staged,backup|{
+            fs::rename(target,backup)?;
+            Err(std::io::Error::new(std::io::ErrorKind::Other,"synthetic partial failure"))
+        });
+        assert!(result.is_err());
+        let retained=fs::read_dir(dir.path()).unwrap().filter_map(Result::ok)
+            .find(|entry|entry.file_name().to_string_lossy().starts_with(".leaf-save-")).unwrap();
+        assert_eq!(fs::read(retained.path().join("displaced.md")).unwrap(),b"original");
+        assert_eq!(fs::read(retained.path().join("draft.md")).unwrap(),b"my draft");
     }
 
     #[test]

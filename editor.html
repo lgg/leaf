@@ -4809,7 +4809,7 @@ function createWorkspaceStore(db) {
         tx=db.transaction('workspaces',mode);
         tx.oncomplete=()=>resolve(result);
         tx.onabort=()=>reject(tx.error||new Error('Workspace transaction aborted'));
-        tx.onerror=()=>{};
+        // A request error aborts the transaction by default; onabort reports it.
         action(tx.objectStore('workspaces'),value=>{result=value;},()=>tx.abort());
       }catch(error){if(tx)try{tx.abort();}catch(_){}reject(error);}
     });
@@ -4898,15 +4898,17 @@ function createWorkspaceStore(db) {
 function openBrowserWorkspaceDatabase(){
   return new Promise((resolve,reject)=>{
     if(typeof indexedDB==='undefined'){reject(new Error('IndexedDB unavailable'));return;}
+    let abandoned=false;
     const request=indexedDB.open('leaf-workspace-v2',1);
     request.onupgradeneeded=()=>{
       const store=request.result.createObjectStore('workspaces',{keyPath:'key'});
       store.createIndex('savedAt','savedAt');
     };
     request.onerror=()=>reject(request.error||new Error('Cannot open recovery database'));
-    request.onblocked=()=>reject(new Error('Recovery database is blocked by another window'));
+    request.onblocked=()=>{abandoned=true;reject(new Error('Recovery database is blocked by another window'));};
     request.onsuccess=()=>{
       const db=request.result;
+      if(abandoned){db.close();return;}
       db.onversionchange=()=>{db.close();workspaceNotice('Recovery database changed. Reload this window before continuing.');};
       resolve(db);
     };
@@ -5093,7 +5095,7 @@ document.getElementById('btn-recover-workspace').addEventListener('click',async(
     workspaceNotice('Recovered draft restored. The previous workspace is stored as a separate backup.');
     document.getElementById('settings-overlay').style.display='none';
   }catch(_){workspaceNotice('Recovery could not complete. Your stored drafts are preserved; export before closing.');}
-  finally{browserRecoveryBusy=false;body.inert=false;refreshRecoveryControl();}
+  finally{browserRecoveryBusy=false;body.inert=false;refreshRecoveryControl();scheduleWorkspaceSave();}
 });
 
 document.getElementById('btn-delete-recovery').addEventListener('click',async()=>{
@@ -5108,7 +5110,7 @@ document.getElementById('btn-delete-recovery').addEventListener('click',async()=
     if(!await browserWorkspaceStore.removeHistory(record)){workspaceNotice('Backup changed; retry.');return;}
     workspaceNotice('Historical backup deleted. Current documents and active conflict drafts remain untouched.');
   }catch(_){workspaceNotice('Historical backup could not be deleted.');}
-  finally{browserRecoveryBusy=false;refreshRecoveryControl();}
+  finally{browserRecoveryBusy=false;refreshRecoveryControl();scheduleWorkspaceSave();}
 });
 
 async function initializeBrowserWorkspace(){
