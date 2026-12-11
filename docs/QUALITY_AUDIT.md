@@ -34,3 +34,5 @@ Fourth-pass hardening: IndexedDB application exceptions explicitly abort the tra
 Fifth-pass corrections: browser save checks every on-disk read against the 32 MB limit, a failed older recovery transaction does not abandon a newer accepted snapshot, damaged primary storage permits independent journal writes, and stalled database opening releases the UI after a bounded wait. Native legacy deduplication no longer uses delimiter-concatenated content; native drop stops at tab capacity. Native/browser integration remains unverified.
 
 Recovery validation also rejects sparse tab arrays and refuses to replace a primary with damaged revision metadata, even if its document bodies appear valid.
+
+Updater follow-up: reject empty Windows RC suffixes in native version validation and prevent overlapping release checks, downloads and install handoffs in the renderer. The exact-source isolated JavaScript contention regression passed; the new Rust regression and full platform suites have not been run. The release workflow triggers on main pushes and pull requests; no final CI was requested during this pass.
