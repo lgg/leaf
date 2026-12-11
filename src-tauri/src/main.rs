@@ -99,6 +99,7 @@ struct RestoredTab {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Restored {
+    session_present: bool,
     active_index: usize,
     tabs: Vec<RestoredTab>,
     launch_files: Vec<Document>,
@@ -321,18 +322,21 @@ fn owns_session_lock(state: &DesktopState) -> Result<bool, String> {
         .map_err(|_| "Recovery lock is unavailable.".to_string())
 }
 
-fn read_session(app: &tauri::AppHandle) -> Result<Session, String> {
-    let path = session_file(app)?;
-    match open_regular_file(&path) {
+fn read_session(app: &tauri::AppHandle) -> Result<Option<Session>, String> {
+    read_session_path(&session_file(app)?)
+}
+
+fn read_session_path(path: &Path) -> Result<Option<Session>, String> {
+    match open_regular_file(path) {
         Ok((file, _)) => read_session_bounded(file).ok_or_else(|| {
             "Recovery session is unreadable or exceeds 64 MB. The original file is preserved.".into()
-        }).and_then(validate_session_shape),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Session::default()),
+        }).and_then(validate_session_shape).map(Some),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err("Recovery session cannot be accessed. The original file is preserved.".into()),
     }
 }
 
-fn protect_failed_restore(state: &DesktopState, result: Result<Session, String>) -> Result<Session, String> {
+fn protect_failed_restore(state: &DesktopState, result: Result<Option<Session>, String>) -> Result<Option<Session>, String> {
     if result.is_err() {
         state.session_restore_failed.store(true, Ordering::SeqCst);
     }
@@ -766,7 +770,9 @@ async fn desktop_restore(app: tauri::AppHandle) -> Result<Restored, String> {
 }
 
 fn restore_session(app: &tauri::AppHandle, state: &DesktopState) -> Result<Restored, String> {
-    let session = protect_failed_restore(state, hold_session_lock(app, state).and_then(|_| read_session(app)))?;
+    let saved_session = protect_failed_restore(state, hold_session_lock(app, state).and_then(|_| read_session(app)))?;
+    let session_present = saved_session.is_some();
+    let session = saved_session.unwrap_or_default();
     let mut restored_bytes = session.tabs.iter().filter_map(|tab| tab.draft.as_ref()).map(String::len).sum::<usize>();
     let mut tabs = Vec::new();
     // The complete session was validated before returning; never truncate it.
@@ -796,7 +802,7 @@ fn restore_session(app: &tauri::AppHandle, state: &DesktopState) -> Result<Resto
             launch_files.push(doc);
         }
     }
-    Ok(Restored { active_index: session.active_index, tabs, launch_files, update_readiness_pending: desktop_updater::update_readiness_pending() })
+    Ok(Restored { session_present, active_index: session.active_index, tabs, launch_files, update_readiness_pending: desktop_updater::update_readiness_pending() })
 }
 
 #[tauri::command]
@@ -991,6 +997,18 @@ mod tests {
         assert!(read_session_bounded(std::io::Cursor::new(b"{invalid".as_slice())).is_none());
         assert!(read_session_bounded(br#"{"activeIndex":0,"drafts":[{"body":"preserve me"}]}"#.as_slice()).is_none());
         assert!(read_session_bounded(br#"{"tabs":[]}"#.as_slice()).is_some());
+    }
+
+    #[test]
+    fn absent_session_is_distinct_from_intentionally_empty_session() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("session.json");
+        assert!(read_session_path(&path).unwrap().is_none());
+        fs::write(&path, br#"{"tabs":[]}"#).unwrap();
+        let session = read_session_path(&path).unwrap().unwrap();
+        assert!(session.tabs.is_empty());
+        fs::write(&path, b"invalid").unwrap();
+        assert!(read_session_path(&path).is_err());
     }
 
     #[test]
