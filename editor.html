@@ -2859,7 +2859,9 @@ function showWebDocument(name,text,handle){
   if(typeof saveActiveTabState==='function')saveActiveTabState();
   const active=getActiveTab();
   // Never reuse an empty file, readonly help, or a dirty blank draft.
-  if(!active||active.readonly||active.webSavePending||active.handle||active.webOpened||active.name!=='untitled.txt'||isDirty||editor.value!=='')newTab();
+  if(!active||active.readonly||active.webSavePending||active.handle||active.webOpened||active.name!=='untitled.txt'||isDirty||editor.value!==''){
+    if(newTab()===false)return false;
+  }
   const tab=getActiveTab();
   if(typeof documentScrollRevision!=='undefined')documentScrollRevision++;
   // Match textarea's newline representation before creating a document baseline.
@@ -2878,6 +2880,7 @@ function showWebDocument(name,text,handle){
   renderTabs();
   restoreActiveDocumentPosition(null);
   updateCursor();updateSelection();
+  return true;
 }
 async function openFileWithHandle() {
   if('showOpenFilePicker' in window){
@@ -2888,14 +2891,15 @@ async function openFileWithHandle() {
         types:[{description:'Text files',accept:{'text/plain':['.txt','.md']}}]
       });
       // Finish all asynchronous reads before selecting or mutating a tab.
-      const file=await handle.getFile(),bytes=new Uint8Array(await file.arrayBuffer());
+      const file=await handle.getFile();
+      if(file.size>32*1024*1024){workspaceNotice('Document exceeds the 32 MB safety limit.');return true;}
+      const bytes=new Uint8Array(await file.arrayBuffer());
       const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
       if(webSaveInProgress){workspaceNotice('A document is being saved. Retry opening after it finishes.');return true;}
       const existing=await findWebHandleOwner(handle,null);
       if(existing){switchTab(existing.id);return true;}
       if(webSaveInProgress){workspaceNotice('A document is being saved. Retry opening after it finishes.');return true;}
-      showWebDocument(file.name,text,handle);
-      getActiveTab().webDiskBytes=bytes;
+      if(showWebDocument(file.name,text,handle)!==false)getActiveTab().webDiskBytes=bytes;
       return true;
     }catch(e){
       if(e.name!=='AbortError')workspaceNotice('File could not be opened safely. Check that it is UTF-8 text and retry.');
@@ -3094,6 +3098,7 @@ document.getElementById('file-open').addEventListener('change', async e => {
   if(webSaveInProgress||webOpenInProgress){workspaceNotice('A file operation is in progress. Retry opening after it finishes.');return;}
   webOpenInProgress=true;
   try {
+    if(file.size>32*1024*1024){workspaceNotice('Document exceeds the 32 MB safety limit.');return;}
     const bytes=await file.arrayBuffer();
     const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
     showWebDocument(file.name,text,null);
@@ -4589,7 +4594,7 @@ function openDocumentSplit(id){
 }
 function newDocumentSplit(){
   reconcileDocumentSplitLayout();
-  if(!splitLayoutAvailable()||documentSplitIds.length>=MAX_DOCUMENT_SPLITS)return;
+  if(!splitLayoutAvailable()||documentSplitIds.length>=MAX_DOCUMENT_SPLITS||!canAddDocumentTab())return;
   const tab={id:nextTabId++,name:'untitled.txt',content:'',handle:null,dirty:false};
   tabs.push(tab);openDocumentSplit(tab.id);
 }
@@ -4838,15 +4843,25 @@ function switchTab(id) {
   updateSelection();
 }
 
+function canAddDocumentTab(readonly=false){
+  const native=isLeafNativeDesktop();
+  const limit=native?60:1000;
+  if((native&&!readonly&&tabs.filter(tab=>!tab.readonly).length>=limit)||tabs.length>=1000){
+    workspaceNotice('Document tab limit reached. Save and close a tab before opening another.');return false;
+  }
+  return true;
+}
 function newTab() {
+  if(!canAddDocumentTab())return false;
   saveActiveTabState();
   const tab = { id: nextTabId++, name: 'untitled.txt', content: '', handle: null, dirty: false };
   tabs.push(tab);
   switchTab(tab.id);
+  return true;
 }
 
 function openReadmeTab() {
-  if (justWriteActive) return;
+  if (justWriteActive||!canAddDocumentTab(true)) return;
   document.getElementById('about-overlay').style.display = 'none';
   saveActiveTabState();
   const tab = { id: nextTabId++, name: 'README.md', content: README_CONTENT, handle: null, dirty: false, readonly: true };
@@ -4978,41 +4993,50 @@ function workspaceNotice(message) {
 function createWorkspaceStore(db) {
   function transaction(mode,action){
     return new Promise((resolve,reject)=>{
-      let result,tx;
+      let result,tx,failure;
+      const abort=error=>{
+        failure=error||new Error('Workspace transaction aborted');
+        try{tx.abort();}catch(_){reject(failure);}
+      };
+      // An exception thrown by application code in a success callback must
+      // abort even if the request itself succeeded and earlier puts are queued.
+      const onSuccess=(request,callback)=>{
+        request.onsuccess=()=>{try{callback();}catch(error){abort(error);}};
+      };
       try{
         tx=db.transaction('workspaces',mode);
-        tx.oncomplete=()=>resolve(result);
-        tx.onabort=()=>reject(tx.error||new Error('Workspace transaction aborted'));
-        // A request error aborts the transaction by default; onabort reports it.
-        action(tx.objectStore('workspaces'),value=>{result=value;},()=>tx.abort());
-      }catch(error){if(tx)try{tx.abort();}catch(_){}reject(error);}
+        tx.oncomplete=()=>{if(failure)reject(failure);else resolve(result);};
+        tx.onabort=()=>reject(failure||tx.error||new Error('Workspace transaction aborted'));
+        action(tx.objectStore('workspaces'),value=>{result=value;},abort,onSuccess);
+      }catch(error){if(tx)abort(error);else reject(error);}
     });
   }
   function record(key,workspace,revision,savedAt){
     return {key,workspace,revision,savedAt};
   }
   function get(key){
-    return transaction('readonly',(store,done)=>{
-      const req=store.get(key);req.onsuccess=()=>done(req.result||null);
+    return transaction('readonly',(store,done,abort,onSuccess)=>{
+      const req=store.get(key);onSuccess(req,()=>done(req.result||null));
     });
   }
   function sameWorkspace(a,b){
     if(a===b)return true;
-    if(!a||!b||a.activeTabId!==b.activeTabId||a.version!==b.version||a.tabs?.length!==b.tabs?.length||!Array.isArray(a.tabs)||!Array.isArray(b.tabs))return false;
+    if(!validWorkspace(a)||!validWorkspace(b)||a.activeTabId!==b.activeTabId||a.version!==b.version||a.tabs.length!==b.tabs.length)return false;
     const fields=['id','name','label','browserTitle','content','dirty','readonly','webOpened'];
     return a.tabs.every((tab,i)=>fields.every(field=>(tab[field]??null)===(b.tabs[i][field]??null)));
   }
   function save(expected,writerKey,workspace,revision,savedAt){
-    return transaction('readwrite',(store,done)=>{
+    return transaction('readwrite',(store,done,abort,onSuccess)=>{
+      if(!validWorkspace(workspace)){abort(new Error('Invalid workspace snapshot'));return;}
       const req=store.get('primary');
-      req.onsuccess=()=>{
+      onSuccess(req,()=>{
         const primary=req.result;
-        if((primary?.revision??null)!==expected){
+        if((primary?.revision??null)!==expected||primary&&!validWorkspace(primary.workspace)){
           const journal=store.get(writerKey);
-          journal.onsuccess=()=>{
+          onSuccess(journal,()=>{
             if(!sameWorkspace(journal.result?.workspace,workspace))store.put(record(writerKey,workspace,revision,savedAt));
             done({conflict:true,revision:expected});
-          };return;
+          });return;
         }
         if(primary&&sameWorkspace(primary.workspace,workspace)){
           done({conflict:false,revision:expected});return;
@@ -5020,65 +5044,65 @@ function createWorkspaceStore(db) {
         store.put(record('primary',workspace,revision,savedAt));
         store.delete(writerKey);
         done({conflict:false,revision});
-      };
+      });
     });
   }
   function migrate(records){
-    return transaction('readwrite',(store,done)=>{
+    return transaction('readwrite',(store,done,abort,onSuccess)=>{
       const marker=store.get('migration-v1');
-      marker.onsuccess=()=>{
+      onSuccess(marker,()=>{
         if(marker.result){done(false);return;}
         const primary=store.get('primary');
-        primary.onsuccess=()=>{
+        onSuccess(primary,()=>{
           for(const item of records){
             const key=item.key==='primary'&&primary.result?'legacy:primary':item.key;
             store.put({...item,key});
           }
           store.put({key:'migration-v1'});done(true);
-        };
-      };
+        });
+      });
     });
   }
   function list(){
-    return transaction('readonly',(store,done)=>{
+    return transaction('readonly',(store,done,abort,onSuccess)=>{
       const rows=[],req=store.index('savedAt').openKeyCursor(null,'prev');
-      req.onsuccess=()=>{
+      onSuccess(req,()=>{
         const cursor=req.result;
         if(!cursor){done(rows);return;}
         const key=String(cursor.primaryKey);
         if(/^(writer:|history:|legacy:)/.test(key))rows.push({key,savedAt:cursor.key});
         cursor.continue();
-      };
+      });
     });
   }
   function restore(selected,live,revision,savedAt){
-    return transaction('readwrite',(store,done,abort)=>{
+    return transaction('readwrite',(store,done,abort,onSuccess)=>{
+      if(!validWorkspace(live)){abort(new Error('Invalid live workspace'));return;}
       const chosen=store.get(selected.key);
-      chosen.onsuccess=()=>{
-        if(chosen.result?.revision!==selected.revision){abort();return;}
+      onSuccess(chosen,()=>{
+        if(!chosen.result||chosen.result.revision!==selected.revision||!validWorkspace(chosen.result.workspace)){abort();return;}
         const primary=store.get('primary');
-        primary.onsuccess=()=>{
+        onSuccess(primary,()=>{
           const previous=primary.result;
           if(previous){
             const key=validWorkspace(previous.workspace)?'history:'+revision+':primary':'evidence:'+revision+':primary';
             store.put({...previous,key,savedAt});
           }
-          // Do not discard the current window's draft if primary belongs to another window.
           if(!previous||!sameWorkspace(previous.workspace,live))store.put(record('history:'+revision+':live',live,revision+':live',savedAt));
           store.put(record('primary',chosen.result.workspace,revision,savedAt));
           done({revision,workspace:chosen.result.workspace});
-        };
-      };
+        });
+      });
     });
   }
   function removeHistory(selected){
-    return transaction('readwrite',(store,done)=>{
+    return transaction('readwrite',(store,done,abort,onSuccess)=>{
       if(!selected.key.startsWith('history:')){done(false);return;}
       const req=store.get(selected.key);
-      req.onsuccess=()=>{
-        if(req.result?.revision!==selected.revision){done(false);return;}
+      onSuccess(req,()=>{
+        if(!req.result||req.result.revision!==selected.revision){done(false);return;}
         store.delete(selected.key);done(true);
-      };
+      });
     });
   }
   return {get,save,migrate,list,restore,removeHistory};

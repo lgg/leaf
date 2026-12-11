@@ -182,7 +182,7 @@
     }
     let tab = current();
     if (!tab || tab.readonly || tab.nativeSavePending || tab.nativePath || tab.dirty || tab.content !== '' || tab.name !== 'untitled.txt') {
-      newTab();
+      if(newTab()===false)return false;
       tab = current();
     }
     tab.name = doc.name;
@@ -210,6 +210,7 @@
     if(currentMode!=='preview')editor.focus();
     restoreActiveDocumentPosition(null);
     updateCursor();updateSelection();
+    return true;
   }
 
   async function open() {
@@ -221,8 +222,8 @@
     nativeOpenPending=true;
     try {
       const doc = await invoke('desktop_open_dialog');
-      if (doc&&!closing) showDocument(doc);
-      return !!doc&&!closing;
+      if(!doc||closing)return false;
+      return showDocument(doc)!==false;
     } catch (error) {
       alert('Could not open file: ' + safeError(error));
       return false;
@@ -502,6 +503,7 @@
           ' previously open file(s) are unavailable. Recovery drafts remain available.');
         if (recoveryCopies.length) notices.push(recoveryCopies.length +
           ' unsaved draft(s) were preserved as separate recovery tabs.');
+        if(restored.length>60)notices.push('Recovery expanded beyond the 60-document persistence limit. Save and close documents until 60 remain before exiting. The original session remains intact until then.');
         if(duplicates)notices.push(duplicates+' duplicate file binding(s) were detached without discarding text.');
         if (notices.length) workspaceNotice(notices.join(' ') + ' Use Save As to choose new paths.');
       }

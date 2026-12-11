@@ -28,3 +28,5 @@ Browser writes now use asynchronous IndexedDB transactions; lifecycle flush rema
 - No new CI launched during the staged audit. Native compilation, real-device tests, resource profiling and cross-browser lifecycle checks are required before merge. No claim of universal filesystem atomicity or crash-proof browser shutdown.
 
 Third-pass spot checks combined large-document cursor/word/line analysis into one sparse-checkpoint worker, bounded preview DOM element count, preserved access to independent backups when IndexedDB primary is corrupt, and added Windows handle identity verification. These checks are staged, not a substitute for native CI and GUI acceptance.
+
+Fourth-pass hardening: IndexedDB application exceptions explicitly abort the transaction, malformed primary records cannot be replaced by ordinary saves, new tab admission matches persistence limits, oversized browser files are rejected before reading, native saving keeps the already-authorized canonical destination, and update hashing rejects nonregular file handles. Added deterministic regressions; native CI remains deferred.

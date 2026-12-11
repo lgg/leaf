@@ -501,7 +501,15 @@ fn write_checked(
     revisions: Option<(&str, &str)>, // expected by tab, most recently authorized
 ) -> Result<Document, String> {
     let canonical=canonical_save_destination(destination)?;
-    let destination=canonical.as_path();
+    write_checked_canonical(&canonical,contents,revisions)
+}
+
+// The authorized canonical destination must not be resolved to a different
+// location after the caller has checked its identity and protected paths.
+fn write_checked_canonical(destination:&Path,contents:&str,revisions:Option<(&str,&str)>)->Result<Document,String>{
+    if canonical_save_destination(destination)?.as_path()!=destination{
+        return Err("The save destination changed during authorization. Choose the destination again.".into());
+    }
     if contents.len() > 32 * 1024 * 1024 {
         return Err("Document exceeds the 32 MB safety limit.".into());
     }
@@ -554,7 +562,7 @@ fn write_serialized(
 ) -> Result<Document, String> {
     let _guard = state.write_guard.lock()
         .map_err(|_| "Native save queue unavailable.".to_string())?;
-    write_checked(destination, contents, revisions)
+    write_checked_canonical(destination, contents, revisions)
 }
 
 #[tauri::command]
@@ -1064,7 +1072,7 @@ mod tests {
             let barrier = Arc::clone(&barrier);
             handles.push(std::thread::spawn(move || {
                 barrier.wait();
-                write_serialized(&state, &path, new_text,
+                write_serialized(&state, &canonical_save_destination(&path).unwrap(), new_text,
                     Some((&expected, &expected)))
             }));
         }

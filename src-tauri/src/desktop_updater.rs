@@ -128,7 +128,8 @@ fn check(app: &tauri::AppHandle) -> Result<Option<UpdateInfo>,String> {
     Ok(update)
 }
 fn sha_file(file: &Path) -> Result<String,String> {
-    let mut handle = fs::File::open(file).map_err(|_| "Downloaded update cannot be read.")?;
+    let (mut handle,metadata)=super::open_regular_file(file).map_err(|_| "Downloaded update is not an accessible regular file.")?;
+    if metadata.len()>104857600{return Err("Update package exceeded 100MB.".into());}
     let mut hash = Sha256::new();
     let mut buffer = [0u8;65536];
     let mut total = 0u64;

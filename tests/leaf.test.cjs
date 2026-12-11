@@ -104,7 +104,7 @@ function workspaceStoreForTest(){
   const validate=between('function validWorkspace(data)', '// Read legacy localStorage');
   const create=new Function(source+validate+';return createWorkspaceStore;')();
   const data=new Map();
-  let queue=Promise.resolve(),failNext=false;
+  let queue=Promise.resolve(),failNext=false,failPutKey=null;
   const db={
     transaction(){
       const tx={};
@@ -113,7 +113,7 @@ function workspaceStoreForTest(){
       tx.abort=()=>{abort=true;};
       tx.objectStore=()=>({
         get(key){const req={};jobs.push(()=>{req.result=structuredClone(shadow.get(key));req.onsuccess?.();});return req;},
-        put(value){jobs.push(()=>shadow.set(value.key,structuredClone(value)));},
+        put(value){if(value.key===failPutKey){failPutKey=null;throw Error('synthetic request creation failure');}jobs.push(()=>shadow.set(value.key,structuredClone(value)));},
         delete(key){jobs.push(()=>shadow.delete(key));},
         index(){return {openKeyCursor(){
           const req={};let entries=null,pos=0;
@@ -135,7 +135,7 @@ function workspaceStoreForTest(){
       return tx;
     }
   };
-  return {store:create(db),data,fail:()=>{failNext=true;}};
+  return {store:create(db),data,fail:()=>{failNext=true;},failPut:key=>{failPutKey=key;}};
 }
 const recoveryDraft=text=>({version:2,activeTabId:1,tabs:[{id:1,name:'note.md',content:text,dirty:true}]});
 test('transactional workspace isolates simultaneous writers and rejects aborted writes',async()=>{
@@ -2118,4 +2118,32 @@ test('underscore emphasis preserves internal word underscores without consuming 
   assert.equal(parseMarkdown('foo_bar_baz'),'<p>foo_bar_baz</p>');
   assert.equal(parseMarkdown('_foo_bar_'),'<p><em>foo_bar</em></p>');
   assert.equal(parseMarkdown('__foo_bar__'),'<p><strong>foo_bar</strong></p>');
+});
+
+test('IndexedDB application callback failure aborts all writes and preserves the prior primary',async()=>{
+  const {store,data,failPut}=workspaceStoreForTest();
+  await store.save(null,'writer:a',recoveryDraft('A'),'a','2026-12-11T00:00:00Z');
+  await store.save(null,'writer:b',recoveryDraft('B'),'b','2026-12-11T00:01:00Z');
+  const chosen=await store.get('writer:b');
+  failPut('primary');
+  await assert.rejects(store.restore(chosen,recoveryDraft('live'),'r','2026-12-11T00:02:00Z'),/synthetic request creation failure/);
+  assert.equal(data.get('primary').workspace.tabs[0].content,'A');
+  assert.equal(data.has('history:r:primary'),false);
+  assert.equal(data.has('history:r:live'),false);
+});
+test('a malformed primary with a missing revision is never overwritten by a normal save',async()=>{
+  const {store,data}=workspaceStoreForTest();
+  data.set('primary',{key:'primary',workspace:{tabs:[null]}});
+  const result=await store.save(null,'writer:a',recoveryDraft('A'),'a','2026-12-11T00:00:00Z');
+  assert.equal(result.conflict,true);
+  assert.equal(data.get('primary').workspace.tabs[0],null);
+  assert.equal(data.get('writer:a').workspace.tabs[0].content,'A');
+});
+test('tab admission refuses new editable native documents at capacity without blocking readonly help',()=>{
+  const source=between('function canAddDocumentTab(', 'function newTab()');
+  const tabs=Array.from({length:60},()=>({}));
+  const notices=[];
+  const canAdd=new Function('tabs','workspaceNotice','isLeafNativeDesktop',source+';return canAddDocumentTab;')(tabs,s=>notices.push(s),()=>true);
+  assert.equal(canAdd(),false);assert.equal(canAdd(true),true);assert.equal(notices.length,1);
+  tabs.pop();assert.equal(canAdd(),true);
 });
