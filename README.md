@@ -9,6 +9,8 @@
 A quiet, distraction-free editor for Markdown and plain text.<br>
 Write anywhere. Keep your work local. Make it yours.
 
+<a href="https://github.com/lgg/leaf/releases"><img src="https://img.shields.io/github/v/release/lgg/leaf?include_prereleases&amp;sort=semver&amp;style=flat&amp;label=version&amp;labelColor=42413e&amp;color=735a40" height="24" alt="Latest published version"></a>
+<br><br>
 <a href="https://lgg.github.io/leaf/editor.html"><img src="docs/assets/readme/web.svg" alt="Open in browser" height="36"></a>
 <br><br>
 <a href="https://github.com/lgg/leaf/releases"><img src="docs/assets/readme/windows.svg" alt="Download for Windows" height="36"></a>
@@ -39,14 +41,10 @@ Leaf brings a calm writing experience to your browser, phone and desktop. No acc
 | Platform | Installation |
 | :--- | :--- |
 | **Web** | [Open in your browser](https://lgg.github.io/leaf/editor.html) — no installation required. |
-| **iOS & Android** | Add Leaf to your Home Screen from Safari or Chrome. |
-| **Windows 10/11** · x64 | Portable ZIP or per-user Setup EXE. |
-| **macOS** · Intel & Apple Silicon | Universal DMG or APP archive. |
-| **Ubuntu / Linux** · x64 | DEB or AppImage. |
-
-Desktop downloads: [v1.13.9 prerelease](https://github.com/lgg/leaf/releases/tag/v1.13.9) · [All releases](https://github.com/lgg/leaf/releases).
-
-Desktop builds are early access; Windows is unsigned and macOS is not notarized. Windows users on v1.13.8-lgg.1 or earlier need a one-time manual update. See the [installation guide](docs/USER_GUIDE.md#installation) for requirements and details.
+| **iOS & Android** | Open [Leaf](https://lgg.github.io/leaf/editor.html) in Safari or Chrome and add it to your Home Screen. |
+| **Windows 10/11** · x64 | [Portable ZIP or per-user Setup EXE](https://github.com/lgg/leaf/releases) |
+| **macOS** · Intel & Apple Silicon | [Universal DMG or APP archive](https://github.com/lgg/leaf/releases) |
+| **Ubuntu / Linux** · x64 | [DEB or AppImage](https://github.com/lgg/leaf/releases) |
 
 ## Simple by design
 
@@ -54,7 +52,7 @@ The browser edition runs as a standalone HTML file and can work offline after it
 
 ## Learn more
 
-- [User guide](docs/USER_GUIDE.md) — installation, settings, mobile and desktop features
+- [User guide](docs/USER_GUIDE.md) — shortcuts, settings and everyday use
 - [Build & development](docs/BUILD.md) — build instructions and verification
 - [Desktop architecture](docs/DESKTOP.md) · [Release policy](docs/RELEASE_MATRIX.md) · [Changelog](CHANGELOG.md)
 
