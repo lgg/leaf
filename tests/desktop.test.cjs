@@ -245,7 +245,7 @@ test('desktop session persists through native commands only and migrates older p
   assert.ok(bridge.includes("invoke('desktop_save_session', {session: snapshot})"));
   assert.ok(bridge.includes("registerNativeWorkspaceScheduler(scheduleSession);"));
   assert.ok(!bridge.includes('browserSchedule()'));
-  assert.ok(bridge.includes('typeof restoreWorkspace === \'function\' && restoreWorkspace()'));
+  assert.ok(bridge.includes("const primaryRestored=typeof restoreWorkspace==='function'&&restoreWorkspace();"));
   assert.ok(bridge.includes('tab.nativePath = null;'));
   assert.ok(bridge.includes('if (!tab.readonly) tab.dirty = true;'));
 });
@@ -465,7 +465,7 @@ test('opening an already-open file refreshes clean tabs but preserves dirty edit
 test('native close blocks duplicate requests until recovery is flushed and permits retry on failure', async () => {
   const bridge = fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
   const start = bridge.indexOf('win.onCloseRequested(async event => {');
-  const end = bridge.indexOf('}).catch(() => {});',start);
+  const end = bridge.indexOf('});\n  }\n\n  // OS-native drop event',start);
   assert.ok(start >= 0 && end > start);
   const source = bridge.slice(start, end + 2);
   const create = new Function('win','tabs','confirm','saveActiveTabState','flushSession','alert','safeError',
@@ -814,13 +814,13 @@ test('desktop startup blocks editing until the recovery session settles and queu
   assert.ok(start>=0&&end>start);
   assert.ok(source.slice(start,end).includes("body.inert=true;"));
   assert.ok(source.slice(start,end).includes("body.inert=false;body.removeAttribute('aria-busy');"));
-  assert.ok(source.includes('startupRestore=restore();'));
+  assert.ok(source.includes('startupRestore=registerCloseProtection().then(()=>restore())'));
   assert.ok(source.includes('if(startupRestore)await startupRestore;'));
 });
 
 test('close waits for startup and accepted native saves, then snapshots the final document state', async () => {
   const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
-  const start=bridge.indexOf('win.onCloseRequested(async event => {'),end=bridge.indexOf('}).catch(() => {});',start);
+  const start=bridge.indexOf('win.onCloseRequested(async event => {'),end=bridge.indexOf('});\n  }\n\n  // OS-native drop event',start);
   let onClose,restore,save;const startup=new Promise(ok=>restore=ok),pending=new Promise(ok=>save=ok);
   const order=[],body={inert:false};
   const getClosing=new Function('win','tabs','confirm','saveActiveTabState','flushSession','alert','safeError','document','startupRestore','saveQueue',
@@ -1036,4 +1036,21 @@ test('installer uses one compilation path and resolves the application version b
   assert.equal((script.match(/\$provider = New-Object Microsoft\.CSharp\.CSharpCodeProvider/g)||[]).length,1);
   assert.match(script, /\$version -notmatch '\^\[0-9\]\+\\\.\[0-9\]\+\\\.\[0-9\]\+\$'/);
   assert.ok(script.indexOf("Replace('__LEAF_VERSION__', $version)")<script.indexOf('CompileAssemblyFromSource'));
+});
+
+test('repeated manual saves are coalesced, with at most one follow-up while a write is active', async () => {
+  const source=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=source.indexOf('  function queuedSave('),end=source.indexOf('\n  function restoredTab(',start);
+  const tab={id:1};const writes=[],pending=[];
+  const request=new Function('save','current','let saveQueue=Promise.resolve(),closing=false,restoring=false,nativeOpenPending=false;'+source.slice(start,end)+';return queuedSave;')(
+    (as)=>new Promise(resolve=>{writes.push(as);pending.push(resolve)}),()=>tab);
+  const first=request(false);
+  for(let i=0;i<50;i++)assert.equal(request(false),first);
+  assert.equal(tab.nativeSavePending,1);
+  while(!pending.length)await Promise.resolve();
+  const next=request(false);for(let i=0;i<50;i++)assert.equal(request(false),next);
+  assert.equal(tab.nativeSavePending,2);
+  pending.shift()(true);while(!pending.length)await Promise.resolve();
+  pending.shift()(true);await Promise.all([first,next]);
+  assert.deepEqual(writes,[false,false]);assert.equal(tab.nativeSavePending,0);
 });

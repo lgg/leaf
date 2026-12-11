@@ -325,12 +325,20 @@
     }
     const tab = current();
     if(!tab||tab.readonly)return Promise.resolve(false);
-    // Reserve identity at enqueue time, including while another tab is saving.
+    const key=saveAs?'nativeSaveAsRequest':'nativeSaveRequest';
+    if(tab[key])return tab[key];
+    // One queued request per document and mode; the running write may have
+    // captured older text, so one subsequent request is allowed.
+    if(saveAs&&tab.nativeSaveAsActive)return tab.nativeSaveAsActive;
     tab.nativeSavePending=(tab.nativeSavePending||0)+1;
-    const operation = saveQueue.catch(() => {}).then(() => save(saveAs, tab)).finally(()=>{
-      tab.nativeSavePending--;
-    });
-    saveQueue = operation.catch(() => {});
+    const operation=saveQueue.catch(()=>{}).then(async()=>{
+      tab[key]=null;
+      if(saveAs)tab.nativeSaveAsActive=operation;
+      try{return await save(saveAs,tab);}
+      finally{if(saveAs)tab.nativeSaveAsActive=null;}
+    }).finally(()=>{tab.nativeSavePending--;});
+    tab[key]=operation;
+    saveQueue=operation.catch(()=>{});
     return operation;
   }
 
@@ -414,14 +422,14 @@
     body.setAttribute('aria-busy','true');
     try {
       const data = await invoke('desktop_restore');
-      if (!(data.tabs && data.tabs.length) && !(data.launchFiles || []).length &&
-          typeof restoreWorkspace === 'function' && restoreWorkspace()) {
+      if (!(data.tabs && data.tabs.length) && !(data.launchFiles || []).length) {
+        const primaryRestored=typeof restoreWorkspace==='function'&&restoreWorkspace();
         // One-time migration from older desktop previews that used browser storage.
         // These copies are UNBOUND drafts; never assume a path from the browser.
         // Include separate conflict backups without deleting original browser data.
         const backupCopies = typeof availableWorkspaceRecoveries === 'function'
           ? availableWorkspaceRecoveries() : [];
-        for (const tab of tabs) {
+        for (const tab of primaryRestored?tabs:[]) {
           tab.nativePath = null;
           tab.nativeRev = null;
           tab.nativeEol = 'lf';
@@ -450,11 +458,13 @@
             // Malformed legacy backups remain untouched for later recovery.
           }
         }
-        isDirty = !!current()?.dirty;
-        renderTabs();
-        workspaceNotice('Older desktop drafts were recovered from browser storage' +
-          (importedBackups ? ' (plus ' + importedBackups + ' separate backup tabs)' : '') +
-          '. Use Save As to choose their file locations.');
+        if(primaryRestored||importedBackups){
+          isDirty = !!current()?.dirty;
+          renderTabs();
+          workspaceNotice('Older desktop drafts were recovered from browser storage' +
+            (importedBackups ? ' (plus ' + importedBackups + ' separate backup tabs)' : '') +
+            '. Use Save As to choose their file locations.');
+        }
       }
       if (data.tabs && data.tabs.length) {
         const recoveryCopies = [];
@@ -705,9 +715,10 @@
     }
   });
 
-  if (tauri.window && tauri.window.getCurrentWindow) {
-    const win = tauri.window.getCurrentWindow();
-    win.onCloseRequested(async event => {
+  async function registerCloseProtection(){
+    if(!tauri.window||!tauri.window.getCurrentWindow)throw new Error('Native close API unavailable');
+    const win=tauri.window.getCurrentWindow();
+    return win.onCloseRequested(async event => {
       // Always stop the OS default close, even if another close request arrives
       // while the recovery session is still being written.
       event.preventDefault();
@@ -732,7 +743,7 @@
         closing = false;body.inert=false;
         alert('Cannot save the recovery session. Leaf remains open: ' + safeError(error));
       }
-    }).catch(() => {});
+    });
   }
 
   // OS-native drop event: unlike browser File API, this retains the real file path.
@@ -758,9 +769,15 @@
           }
         }
       }finally{nativeOpenPending=false;}
-    }).catch(() => {});
+    }).catch(()=>workspaceNotice('Native drag and drop is unavailable. Use Open instead.'));
   }
 
   initializeSystemFonts();
-  startupRestore=restore();
+  document.body.inert=true;
+  startupRestore=registerCloseProtection().then(()=>restore()).catch(error=>{
+    restoring=true;
+    document.body.inert=false;
+    editor.readOnly=true;
+    workspaceNotice('Leaf could not initialize safe window closing. Editing is disabled. Restart the application. '+safeError(error));
+  });
 })();

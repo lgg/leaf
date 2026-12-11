@@ -370,7 +370,7 @@ fn apply_line_ending(source: &str, line_ending: &str) -> Result<String, String> 
 // Resolve the same path that will actually be written, without following a
 // final symlink or allowing lossy path conversion at the IPC boundary.
 fn canonical_save_destination(path: &Path) -> Result<PathBuf, String> {
-    if !is_text(path) { return Err("Choose a .md or .txt filename.".into()); }
+    if !is_text(path) || path.to_str().is_none() { return Err("Choose a valid Unicode .md or .txt filename.".into()); }
     let resolved = match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_file() => fs::canonicalize(path)
             .map_err(|_| "Cannot resolve the selected document.".to_string())?,
@@ -1122,8 +1122,11 @@ mod tests {
         assert!(canonical_save_destination(&link).is_err());
         assert_eq!(fs::read(&target).unwrap(), b"original");
         let invalid = dir.path().join(OsString::from_vec(b"invalid-\xff.md".to_vec()));
-        fs::write(&invalid, b"original").unwrap();
-        assert!(read_document(&invalid).is_err());
+        // APFS rejects invalid UTF-8 filenames at creation; other Unix
+        // filesystems may allow them. Both must reject the path in Leaf.
+        if fs::write(&invalid, b"original").is_ok() {
+            assert!(read_document(&invalid).is_err());
+        }
         assert!(canonical_save_destination(&invalid).is_err());
     }
 

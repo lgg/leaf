@@ -5002,7 +5002,7 @@ function restoreAutosave() {
 
 window.addEventListener('beforeunload', e => {
   if(isLeafNativeDesktop())return;
-  // Warn when files have unsaved changes, but still warn when files have unsaved changes.
+  // Browser close may discard unsaved documents even when recovery storage failed.
   saveActiveTabState();
   if (tabs.some(tab => tab.dirty)) {
     const filename = document.getElementById('filename-input').value || 'untitled';
