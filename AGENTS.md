@@ -23,3 +23,7 @@ All automated regression tests and platform-native tests pass for one exact comm
 ## Staged audit discipline
 
 When several audit passes are planned, keep all changes on one audit branch. Do not open a PR or push main until the accumulated code work is complete and the user approves the final CI pass. Run available isolated regressions against the actual candidate, and record which runtime or OS checks have not been executed. A code patch or a mock transaction is not equivalent to a native compilation, GUI run, or browser-engine migration test. Review newly introduced failure paths and resource limits as rigorously as older code.
+
+## Version naming
+
+Use plain `vMAJOR.MINOR.PATCH` for new release tags and visible version labels. Keep the Cargo and Tauri numeric versions aligned. Never append fork or platform suffixes to new releases; do not rename, move or recreate old published tags. Legacy tag parsing remains read-only compatibility for update discovery. Existing Windows binaries with the legacy-only updater require a one-time manual update to the first plain-tag release.

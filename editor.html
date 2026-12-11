@@ -1781,7 +1781,7 @@
         <div><h3>Leaf</h3><p>A Markdown Editor</p></div>
       </div>
       <div class="settings-about-metadata">
-        <span>Version</span><strong id="about-current-version">v1.13.8-lgg.1</strong>
+        <span>Version</span><strong id="about-current-version">v1.13.8</strong>
         <span>Edition</span><strong id="about-install-type">Web browser</strong>
       </div>
       <h4 class="settings-mini-heading settings-mini-divider">Repositories</h4>
@@ -1814,7 +1814,7 @@
     <p class="about-credit">Vibe coded by <a href="https://github.com/uncle-jasper" target="_blank" rel="noopener noreferrer">Dan</a> · <a href="https://github.com/uncle-jasper/leaf" target="_blank" rel="noopener noreferrer">original repository</a></p>
     <p class="about-credit">updated by <a href="https://github.com/lgg" target="_blank" rel="noopener noreferrer">lgg</a> · <a href="https://github.com/lgg/leaf" target="_blank" rel="noopener noreferrer">fork repository</a></p>
     <p class="about-copy">© 2026</p>
-    <p class="about-version" id="about-dialog-version">v1.13.8-lgg.1</p>
+    <p class="about-version" id="about-dialog-version">v1.13.8</p>
     <p class="about-dialog-edition" id="about-dialog-install-type">Web browser</p>
     <div class="about-dialog-links">
       <a href="https://github.com/lgg/leaf/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
@@ -1833,7 +1833,7 @@
 <script>
 const README_CONTENT = `# Leaf — distraction-free Markdown editor
 
-**Fork version: v1.13.8-lgg.1** · Based on [uncle-jasper/leaf](https://github.com/uncle-jasper/leaf) v1.7 · Maintained by [lgg](https://github.com/lgg).
+**Version: v1.13.8** · Based on [uncle-jasper/leaf](https://github.com/uncle-jasper/leaf) v1.7 · Maintained by [lgg](https://github.com/lgg).
 
 Leaf is a focused, offline-capable Markdown and plain-text editor. It runs as a lightweight, single HTML file in a browser, installs as a PWA on phones, and has an **independent Tauri v2 desktop edition** that can edit real files on disk. No account, sync server, analytics or unnecessary background process.
 
@@ -1849,6 +1849,8 @@ Leaf is a focused, offline-capable Markdown and plain-text editor. It runs as a 
 | macOS Intel / Apple Silicon | Published prerelease | [GitHub Releases](https://github.com/lgg/leaf/releases) — universal DMG or APP archive |
 
 Full-matrix publication was verified with [v1.13.8-lgg.1](https://github.com/lgg/leaf/releases/tag/v1.13.8-lgg.1) ([CI #14](https://github.com/lgg/leaf/actions/runs/48880772963)). See [GitHub Releases](https://github.com/lgg/leaf/releases) for the current downloadable version; the source version shown above may be newer. The unified pipeline builds Windows, Linux and universal macOS on standard GitHub-hosted runners. All six packages must pass automated checks before an unsigned prerelease is published with SHA-256 checksums. [Manual GUI acceptance](https://github.com/lgg/leaf/issues/11) remains separate.
+
+New releases use plain version tags (v1.13.9, v1.13.10, and so on). Existing suffixed releases are retained unchanged. Windows installations of v1.13.8-lgg.1 or older require a one-time manual update from GitHub Releases to the first plain-tag release, because their built-in updater only recognizes legacy tags. Later releases support normal in-app updates.
 
 - **Windows:** unzip the Portable ZIP and launch \`leaf-desktop.exe\`, or run the per-user Setup EXE. Microsoft Edge WebView2 Runtime is required.
 - **Linux:** install the DEB with \`sudo apt install ./Leaf-linux-x64.deb\` on a compatible Debian-based distribution, or use \`chmod +x Leaf-linux-x64.AppImage\` followed by \`./Leaf-linux-x64.AppImage\`. A compatible WebKitGTK runtime is required; AppImage launch may also require FUSE support.

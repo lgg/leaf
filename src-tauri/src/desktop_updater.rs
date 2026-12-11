@@ -13,7 +13,13 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os="windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-const CURRENT_TAG: &str = "v1.13.8-lgg.1";
+// The delimiter is part of the compiled value checked by the release publisher.
+const CURRENT_TAG_MARKER: &str = concat!("LEAF_UPDATE_TAG=v", env!("CARGO_PKG_VERSION"), ";");
+fn current_tag() -> &'static str {
+    let marker = std::hint::black_box(CURRENT_TAG_MARKER);
+    marker.strip_prefix("LEAF_UPDATE_TAG=").and_then(|tag| tag.strip_suffix(';'))
+        .expect("compile-time updater tag marker")
+}
 const ASSET_PORTABLE: &str = "Leaf-Windows-10-11-x64-Portable.zip";
 const ASSET_SETUP: &str = "Leaf-Windows-10-11-x64-Setup.exe";
 const HELPER: &str = include_str!("../../desktop/windows-update-agent.ps1");
@@ -49,12 +55,13 @@ pub(crate) struct UpdaterState {
 }
 fn checked_tag(tag: &str) -> bool {
     let Some(rest) = tag.strip_prefix('v') else { return false; };
-    let Some((version, rc)) = rest.split_once("-lgg.") else { return false; };
+    let (version, legacy) = match rest.split_once("-lgg.") { Some((version, suffix)) => (version, Some(suffix)), None => (rest, None) };
     let numeric = |part: &str| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()) && part.parse::<i64>().is_ok();
     let mut digits = version.split('.');
     if (0..3).any(|_| !digits.next().is_some_and(numeric)) || digits.next().is_some() {
         return false;
     }
+    let Some(rc) = legacy else { return true; };
     let (fork, candidate) = match rc.split_once("-windows-rc.") {
         Some((fork, candidate)) if !candidate.is_empty() => (fork, candidate),
         Some(_) => return false,
@@ -77,7 +84,7 @@ pub(crate) fn desktop_installation_mode() -> Result<String,String> {
 fn script_path(app: &tauri::AppHandle) -> Result<PathBuf,String> {
     let folder = app.path().app_cache_dir().map_err(|_| "Cannot locate Leaf cache.")?.join("updates");
     fs::create_dir_all(&folder).map_err(|_| "Cannot create Leaf updater directory.")?;
-    let file = folder.join(format!("leaf-update-agent-{}.ps1", CURRENT_TAG));
+    let file = folder.join(format!("leaf-update-agent-{}.ps1", current_tag()));
     if let Ok((handle,_))=super::open_regular_file(&file){
         let mut existing=Vec::new();
         if handle.take(HELPER.len() as u64+1).read_to_end(&mut existing).is_ok()&&existing==HELPER.as_bytes(){
@@ -109,7 +116,7 @@ fn invoke_helper(app: &tauri::AppHandle, arguments: &[String]) -> Result<String,
 }
 fn agent_args(action: &str, version: Option<&str>, app_mode: &str, folder: Option<&Path>) -> Vec<String> {
     let mut args = vec!["-Mode".to_owned(),action.to_owned(),
-        "-CurrentTag".to_owned(),CURRENT_TAG.to_owned(),
+        "-CurrentTag".to_owned(),current_tag().to_owned(),
         "-AppMode".to_owned(),app_mode.to_owned()];
     if let Some(tag) = version { args.extend(["-Tag".to_owned(), tag.to_owned()]); }
     if let Some(folder) = folder { args.extend(["-CacheFolder".to_owned(),folder.to_string_lossy().into_owned()]); }
@@ -120,7 +127,7 @@ fn check(app: &tauri::AppHandle) -> Result<Option<UpdateInfo>,String> {
     let text = invoke_helper(app,&agent_args("Check",None,app_mode,None))?;
     let update: Option<UpdateInfo> = serde_json::from_str(text.trim()).map_err(|_| "GitHub release response is invalid.")?;
     if let Some(ref info) = update {
-        if !checked_tag(&info.tag) || info.current_tag != CURRENT_TAG || info.mode != app_mode
+        if !checked_tag(&info.tag) || info.current_tag != current_tag() || info.mode != app_mode
             || info.release_url != format!("https://github.com/lgg/leaf/releases/tag/{}", info.tag)
             || info.bytes < 1024 || info.bytes > 104857600 {
             return Err("GitHub release metadata failed validation.".into());
@@ -218,7 +225,7 @@ pub(crate) async fn desktop_confirm_update_ready(app: tauri::AppHandle) -> Resul
     if !update_readiness_pending() { return Ok(()); }
     tauri::async_runtime::spawn_blocking(move || {
         let path = PathBuf::from(std::env::var_os("LEAF_UPDATE_READY_FILE").ok_or("Missing update readiness marker.")?);
-        let folder = app.path().app_cache_dir().map_err(|_| "Cannot locate update cache.")?.join("updates").join(CURRENT_TAG);
+        let folder = app.path().app_cache_dir().map_err(|_| "Cannot locate update cache.")?.join("updates").join(current_tag());
         let parent = path.parent().ok_or("Invalid readiness marker.")?;
         let name = path.file_name().and_then(|s| s.to_str()).ok_or("Invalid readiness marker.")?;
         let nonce = name.strip_prefix(".leaf-ready-").and_then(|s| s.strip_suffix(".signal")).ok_or("Invalid readiness marker.")?;
@@ -237,7 +244,10 @@ mod tests {
     fn updater_rejects_untrusted_versions() {
         assert!(checked_tag("v1.10.3-lgg.1-windows-rc.1"));
         assert!(checked_tag("v2.0.0-lgg.4"));
-        for bad in ["http://github.com/","v2.0.0-lgg.1/evil","1.10.3","v1.0-lgg.1","v1.2.3-lgg.1-windows-rc.bad","v1.2.3-lgg.1-windows-rc.","v999999999999999999999999999.0.0-lgg.1","v1.0.0-lgg.1-windows-rc.999999999999999999999999999"] {
+        assert!(checked_tag("v1.13.9"));
+        assert!(checked_tag(current_tag()));
+        assert_eq!(current_tag(), concat!("v", env!("CARGO_PKG_VERSION")));
+        for bad in ["v1.13.9/evil","v1.13.9-rc.1","v1.13.9\n","V1.13.9","v999999999999999999999.0.0","v1.13","http://github.com/","v2.0.0-lgg.1/evil","1.10.3","v1.0-lgg.1","v1.2.3-lgg.1-windows-rc.bad","v1.2.3-lgg.1-windows-rc.","v999999999999999999999999999.0.0-lgg.1","v1.0.0-lgg.1-windows-rc.999999999999999999999999999"] {
             assert!(!checked_tag(bad),"{bad}");
         }
     }

@@ -1,5 +1,9 @@
 # Leaf — fork changelog
 
+## Upcoming release — version naming
+
+- Use plain `vMAJOR.MINOR.PATCH` tags for future releases; preserve existing release tags and assets unchanged. The first plain-tag release requires a manual update from legacy Windows installations. New updater builds understand both formats.
+
 ## v1.13.8-lgg.1 — 2026-12-11 (Bounded legacy startup migration)
 
 - Limit automatic migration to 60 editable legacy documents while retaining the selected tab, preserving the original backups and making deferred documents accessible through explicit recovery.

@@ -2,7 +2,7 @@
 # No arbitrary URLs, commands or package paths are accepted from the WebView.
 param(
   [Parameter(Mandatory=$true)][ValidateSet('Check','Download','Apply','SelfTest')][string]$Mode,
-  [string]$CurrentTag = 'v1.13.8-lgg.1',
+  [string]$CurrentTag = '',
   [string]$Tag = '',
   [ValidateSet('portable','installed')][string]$AppMode = 'portable',
   [string]$CacheFolder = '',
@@ -19,20 +19,25 @@ $maxAssetSize = 104857600 # 100 MB
 $maxApiSize = 2097152
 function Fail([string]$message) { throw $message }
 function GetVersion([string]$value) {
-  if ($value -cnotmatch '\Av([0-9]+)\.([0-9]+)\.([0-9]+)-lgg\.([0-9]+)(?:-windows-rc\.([0-9]+))?\z') { return $null }
+  if ($value -cnotmatch '\Av([0-9]+)\.([0-9]+)\.([0-9]+)(?:-lgg\.([0-9]+)(?:-windows-rc\.([0-9]+))?)?\z') { return $null }
   $parts = @()
-  for ($i=1; $i -le 4; $i++) {
+  for ($i=1; $i -le 3; $i++) {
     $number = 0L
     if (-not [long]::TryParse([string]$matches[$i],[ref]$number)) { return $null }
     $parts += $number
   }
-  $stable = if ($matches[5]) { 0L } else { 1L }
+  $fork = 0L
   $rc = 0L
-  if ($matches[5] -and -not [long]::TryParse([string]$matches[5],[ref]$rc)) { return $null }
-  return @($parts + @($stable,$rc))
+  $legacy = $matches.ContainsKey(4)
+  if ($legacy -and -not [long]::TryParse([string]$matches[4],[ref]$fork)) { return $null }
+  if ($matches.ContainsKey(5) -and -not [long]::TryParse([string]$matches[5],[ref]$rc)) { return $null }
+  # Compare core version first. A plain tag supersedes legacy tags of the same version.
+  $plain = if ($legacy) { 0L } else { 1L }
+  $stable = if ($matches.ContainsKey(5)) { 0L } else { 1L }
+  return @($parts + @($plain,$fork,$stable,$rc))
 }
 function CompareVersion($a, $b) {
-  for ($i=0; $i -lt 6; $i++) {
+  for ($i=0; $i -lt 7; $i++) {
     if ($a[$i] -gt $b[$i]) { return 1 }
     if ($a[$i] -lt $b[$i]) { return -1 }
   }
@@ -176,11 +181,11 @@ if ($Mode -eq 'SelfTest') {
   $prev = @(GetVersion 'v1.10.2-lgg.1-windows-rc.1')
   $next = @(GetVersion 'v1.10.3-lgg.1-windows-rc.1')
   $stable = @(GetVersion 'v1.10.3-lgg.1')
-  if ($prev.Count -ne 6 -or $next.Count -ne 6 -or $stable.Count -ne 6) { Fail 'Version parser returned invalid tuples.' }
+  if ($prev.Count -ne 7 -or $next.Count -ne 7 -or $stable.Count -ne 7) { Fail 'Version parser returned invalid tuples.' }
   if ((CompareVersion $next $prev) -ne 1 -or (CompareVersion $stable $next) -ne 1) { Fail 'GitHub version comparison failed.' }
   $oldBroken = @(GetVersion 'v1.11.0-lgg.1-windows-rc.1')
   $replacement = @(GetVersion 'v1.11.1-lgg.1-windows-rc.1')
-  if ($oldBroken.Count -ne 6 -or $replacement.Count -ne 6 -or
+  if ($oldBroken.Count -ne 7 -or $replacement.Count -ne 7 -or
       (CompareVersion $replacement $oldBroken) -ne 1) {
     Fail 'Release replacement 1.11.0 to 1.11.1 version comparison failed.'
   }
@@ -188,9 +193,22 @@ if ($Mode -eq 'SelfTest') {
   # v1.10.5 candidate to the requested v1.11.0 release.
   $portablePrevious = @(GetVersion 'v1.10.5-lgg.1-windows-rc.1')
   $portableNext = @(GetVersion 'v1.11.0-lgg.1-windows-rc.1')
-  if ($portablePrevious.Count -ne 6 -or $portableNext.Count -ne 6 -or
+  if ($portablePrevious.Count -ne 7 -or $portableNext.Count -ne 7 -or
       (CompareVersion $portableNext $portablePrevious) -ne 1) {
     Fail 'Portable 1.10.5 -> 1.11.0 update comparison failed.'
+  }
+  $plainPrevious = @(GetVersion 'v1.13.8')
+  $plainNext = @(GetVersion 'v1.13.9')
+  $legacyPrevious = @(GetVersion 'v1.13.8-lgg.1')
+  $legacySame = @(GetVersion 'v1.13.9-lgg.2')
+  if ($plainPrevious.Count -ne 7 -or $plainNext.Count -ne 7 -or
+      (CompareVersion $plainNext $legacyPrevious) -ne 1 -or
+      (CompareVersion $plainNext $plainPrevious) -ne 1 -or
+      (CompareVersion $plainNext $legacySame) -ne 1 -or
+      (CompareVersion $legacyPrevious $plainNext) -ne -1 -or
+      (CompareVersion $plainNext $plainNext) -ne 0) { Fail 'Plain release version comparison failed.' }
+  foreach ($bad in @('1.13.9','v1.13','v1.13.9-rc.1','v1.13.9/evil','v999999999999999999999.0.0','V1.13.9',"v1.13.9`n")) {
+    if ($null -ne (GetVersion $bad)) { Fail 'Invalid plain release version accepted.' }
   }
   if ($null -ne (GetVersion 'v1.10.3-lgg.1-evil/../../')) { Fail 'Untrusted version passed parser.' }
   if ($null -ne (GetVersion 'v999999999999999999999999999.0.0-lgg.1')) { Fail 'Overflowing release version passed parser.' }

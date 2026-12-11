@@ -11,7 +11,7 @@ spec.loader.exec_module(publisher)
 
 
 class PublisherTests(unittest.TestCase):
-    tag = "v1.13.5-lgg.1"
+    tag = "v1.13.9"
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -22,7 +22,7 @@ class PublisherTests(unittest.TestCase):
         for folder in ["portable", "setup", "linux", "macos"]:
             (self.input / folder).mkdir(parents=True)
         with zipfile.ZipFile(self.input / "portable" / "leaf-desktop-portable.zip", "w") as archive:
-            archive.writestr("leaf-desktop.exe", b"MZ" + self.tag.encode() + b"x" * 2048)
+            archive.writestr("leaf-desktop.exe", b"MZLEAF_UPDATE_TAG=" + self.tag.encode() + b";" + b"x" * 2048)
         (self.input / "setup" / "Leaf-windows-x64-setup.exe").write_bytes(b"MZ" + b"s" * 2048)
         for folder, names in {
             "linux": ["Leaf-linux-x64.deb", "Leaf-linux-x64.AppImage"],
@@ -49,7 +49,14 @@ class PublisherTests(unittest.TestCase):
 
     def test_rejects_wrong_updater_tag(self):
         with self.assertRaisesRegex(ValueError, "Native updater tag"):
-            publisher.prepare_assets(self.input, self.output, "v9.9.9-lgg.1")
+            publisher.prepare_assets(self.input, self.output, "v9.9.9")
+
+    def test_legacy_or_prefix_tag_is_not_exact_marker(self):
+        for wrong in (self.tag + "-lgg.1", self.tag + "0"):
+            with zipfile.ZipFile(self.input / "portable" / "leaf-desktop-portable.zip", "w") as archive:
+                archive.writestr("leaf-desktop.exe", b"MZLEAF_UPDATE_TAG=" + wrong.encode() + b";" + b"x" * 2048)
+            with self.assertRaisesRegex(ValueError, "Native updater tag"):
+                publisher.prepare_assets(self.input, self.output, self.tag)
 
     def test_existing_tag_must_match_before_publication(self):
         target = f"refs/tags/{self.tag}"

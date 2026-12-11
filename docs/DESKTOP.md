@@ -1,6 +1,6 @@
 # Leaf desktop implementation and release gates
 
-**Fork source version:** v1.13.8-lgg.1. Verified full-matrix publication: [v1.13.8-lgg.1](https://github.com/lgg/leaf/releases/tag/v1.13.8-lgg.1) ([CI #14](https://github.com/lgg/leaf/actions/runs/48880772963)). All three native platforms use standard GitHub-hosted build runners. See [release matrix](RELEASE_MATRIX.md) for publication and manual acceptance policy.
+**Source version:** v1.13.8. Verified full-matrix publication: [v1.13.8-lgg.1](https://github.com/lgg/leaf/releases/tag/v1.13.8-lgg.1) ([CI #14](https://github.com/lgg/leaf/actions/runs/48880772963)). All three native platforms use standard GitHub-hosted build runners. See [release matrix](RELEASE_MATRIX.md) for publication and manual acceptance policy.
 
 ## Isolation and persistence
 

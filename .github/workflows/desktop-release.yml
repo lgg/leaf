@@ -42,15 +42,17 @@ jobs:
           set -euo pipefail
           version=$(jq -er .version src-tauri/tauri.conf.json)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          tag="v$version-lgg.1"
+          tag="v$version"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          # Never replace a published version, even if main has advanced.
-          if gh release view "$tag" --json isDraft --jq '.isDraft' > "$RUNNER_TEMP/leaf-release-state"; then
-            if grep -qx false "$RUNNER_TEMP/leaf-release-state"; then
-              echo 'publish=false' >> "$GITHUB_OUTPUT"
-              exit 0
+          # Preserve published versions, including pre-transition full releases.
+          for existing_tag in "$tag" "$tag-lgg.1"; do
+            if gh release view "$existing_tag" --json isDraft --jq '.isDraft' > "$RUNNER_TEMP/leaf-release-state"; then
+              if grep -qx false "$RUNNER_TEMP/leaf-release-state"; then
+                echo 'publish=false' >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
             fi
-          fi
+          done
           echo 'publish=true' >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         if: steps.version.outputs.publish == 'true'

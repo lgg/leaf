@@ -97,3 +97,15 @@ test('native builds use committed dependencies and pinned Rust/CLI, without dupl
   assert.ok(!workflow('desktop-linux').includes('tests/leaf.test.cjs'));
   for(const platform of ['desktop-windows','desktop-macos'])assert.ok(workflow(platform).includes('tests/leaf.test.cjs'));
 });
+
+
+test('future releases use plain version tags and preserve the already published legacy version', () => {
+  const release=workflow('desktop-release');
+  assert.ok(release.includes('tag="v$version"'));
+  assert.ok(!release.includes('tag="v$version-lgg.1"'));
+  assert.ok(release.includes('for existing_tag in "$tag" "$tag-lgg.1"'));
+  assert.ok(release.includes('gh release view "$existing_tag"'));
+  const rust=read('src-tauri/src/desktop_updater.rs');
+  assert.ok(rust.includes('concat!("LEAF_UPDATE_TAG=v", env!("CARGO_PKG_VERSION"), ";")'));
+  assert.ok(read('desktop/publish-release.py').includes('("LEAF_UPDATE_TAG=" + tag + ";").encode()'));
+});

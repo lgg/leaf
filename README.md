@@ -14,7 +14,7 @@ Offline-capable in your browser, on mobile, and on Windows, Linux and macOS.
 [![macOS downloads](https://img.shields.io/badge/MACOS-454545?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/lgg/leaf/releases)
 [![Linux downloads](https://img.shields.io/badge/LINUX-454545?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/lgg/leaf/releases)
 
-![Fork version v1.13.8-lgg.1](https://img.shields.io/badge/version-v1.13.8--lgg.1-8b6e4e)
+![Version v1.13.8](https://img.shields.io/badge/version-v1.13.8-8b6e4e)
 ![Platform web, PWA, Windows, Linux and macOS](https://img.shields.io/badge/platform-web%20%2F%20PWA%20%2F%20Windows%20%2F%20Linux%20%2F%20macOS-555)
 ![Offline capable](https://img.shields.io/badge/offline-yes-3a6640)
 
@@ -38,6 +38,8 @@ Leaf is a focused, offline-capable Markdown and plain-text editor. It runs as a 
 | macOS Intel / Apple Silicon | Published prerelease | [GitHub Releases](https://github.com/lgg/leaf/releases) — universal DMG or APP archive |
 
 Full-matrix publication was verified with [v1.13.8-lgg.1](https://github.com/lgg/leaf/releases/tag/v1.13.8-lgg.1) ([CI #14](https://github.com/lgg/leaf/actions/runs/48880772963)). See [GitHub Releases](https://github.com/lgg/leaf/releases) for the current downloadable version; the source version shown above may be newer. The unified pipeline builds Windows, Linux and universal macOS on standard GitHub-hosted runners. All six packages must pass automated checks before an unsigned prerelease is published with SHA-256 checksums. [Manual GUI acceptance](https://github.com/lgg/leaf/issues/11) remains separate.
+
+New releases use plain version tags (v1.13.9, v1.13.10, and so on). Existing suffixed releases are retained unchanged. Windows installations of v1.13.8-lgg.1 or older require a one-time manual update from GitHub Releases to the first plain-tag release, because their built-in updater only recognizes legacy tags. Later releases support normal in-app updates.
 
 - **Windows:** unzip the Portable ZIP and launch `leaf-desktop.exe`, or run the per-user Setup EXE. Microsoft Edge WebView2 Runtime is required.
 - **Linux:** install the DEB with `sudo apt install ./Leaf-linux-x64.deb` on a compatible Debian-based distribution, or use `chmod +x Leaf-linux-x64.AppImage` followed by `./Leaf-linux-x64.AppImage`. A compatible WebKitGTK runtime is required; AppImage launch may also require FUSE support.

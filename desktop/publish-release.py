@@ -46,7 +46,8 @@ def prepare_assets(input_root, out, tag):
         require(archive.namelist() == ["leaf-desktop.exe"], "Unexpected portable ZIP entries")
         info = archive.getinfo("leaf-desktop.exe")
         require(1024 < info.file_size < 104857600, "Invalid native executable size")
-        require(tag.encode() in archive.read(info), "Native updater tag does not match release")
+        require(("LEAF_UPDATE_TAG=" + tag + ";").encode() in archive.read(info),
+                "Native updater tag does not match release")
     linux_names = ["Leaf-linux-x64.deb", "Leaf-linux-x64.AppImage"]
     mac_names = ["Leaf-macos-universal-app.tar.gz", "Leaf-macos-universal.dmg"]
     out.mkdir()
