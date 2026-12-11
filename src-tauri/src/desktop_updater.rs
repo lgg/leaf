@@ -4,7 +4,7 @@
 //! the SHA-256 digest on the GitHub release asset (not equivalent to a signature).
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{fs, io::Read, path::{Path, PathBuf}, process::{Command, Stdio}, sync::Mutex};
+use std::{fs, io::{Read, Write}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::Mutex};
 use tauri::{Manager, State};
 // GUI apps must suppress the Windows console at process creation: PowerShell's
 // -WindowStyle Hidden alone can flash a blue console before it processes args.
@@ -76,12 +76,12 @@ pub(crate) fn desktop_installation_mode() -> Result<String,String> {
 fn script_path(app: &tauri::AppHandle) -> Result<PathBuf,String> {
     let folder = app.path().app_cache_dir().map_err(|_| "Cannot locate Leaf cache.")?.join("updates");
     fs::create_dir_all(&folder).map_err(|_| "Cannot create Leaf updater directory.")?;
-    let file = folder.join("leaf-update-agent.ps1");
-    // Always refresh script from trusted EXE rather than trusting a cached copy.
-    let temp = folder.join(format!("leaf-update-agent-{}.tmp",std::process::id()));
-    fs::write(&temp, HELPER).map_err(|_| "Cannot prepare the updater helper.")?;
-    if file.exists() { fs::remove_file(&file).map_err(|_| "Cannot refresh updater helper.")?; }
-    fs::rename(temp, &file).map_err(|_| "Cannot activate updater helper.")?;
+    let file = folder.join(format!("leaf-update-agent-{}.ps1", CURRENT_TAG));
+    if fs::read(&file).ok().as_deref() == Some(HELPER.as_bytes()) { return Ok(file); }
+    let mut temp = tempfile::NamedTempFile::new_in(&folder).map_err(|_| "Cannot prepare updater helper.")?;
+    temp.write_all(HELPER.as_bytes()).and_then(|_| temp.as_file().sync_all())
+        .map_err(|_| "Cannot prepare updater helper.")?;
+    temp.persist(&file).map_err(|_| "Cannot activate updater helper.")?;
     Ok(file)
 }
 fn invoke_helper(app: &tauri::AppHandle, arguments: &[String]) -> Result<String,String> {
@@ -165,11 +165,13 @@ pub(crate) async fn desktop_download_update(app: tauri::AppHandle, state: State<
     Ok(info)
 }
 #[tauri::command]
-pub(crate) fn desktop_apply_update(app: tauri::AppHandle, state: State<'_, UpdaterState>, tag: String) -> Result<(),String> {
+pub(crate) async fn desktop_apply_update(app: tauri::AppHandle, tag: String) -> Result<(),String> {
     #[cfg(not(target_os="windows"))]
-    { let _ = (app,state,tag); return Err("Windows updater is unavailable.".into()); }
+    { let _ = (app,tag); return Err("Windows updater is unavailable.".into()); }
     #[cfg(target_os="windows")]
     {
+        tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<UpdaterState>();
         let guard = state.pending.lock().map_err(|_| "Updater queue unavailable.")?;
         let pending = guard.as_ref().ok_or("Download an update first.")?;
         if pending.tag != tag || !checked_tag(&pending.tag) || pending.mode != mode()?
@@ -181,7 +183,7 @@ pub(crate) fn desktop_apply_update(app: tauri::AppHandle, state: State<'_, Updat
         Command::new("powershell.exe")
             .args(["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-WindowStyle","Hidden","-File"])
             .arg(script)
-            .args(["-Mode","Apply","-AppMode",&pending.mode,"-WaitPid"])
+            .args(["-Mode","Apply","-Tag",&pending.tag,"-AppMode",&pending.mode,"-WaitPid"])
             .arg(std::process::id().to_string())
             .arg("-Package").arg(&pending.path)
             .arg("-ExpectedSha").arg(&pending.sha256)
@@ -190,7 +192,30 @@ pub(crate) fn desktop_apply_update(app: tauri::AppHandle, state: State<'_, Updat
             .creation_flags(CREATE_NO_WINDOW)
             .spawn().map_err(|_| "Cannot launch the update handoff helper.")?;
         Ok(())
+        }).await.map_err(|_| "Update handoff interrupted.".to_string())?
     }
+}
+
+pub(crate) fn update_readiness_pending() -> bool {
+    cfg!(target_os="windows") && std::env::var_os("LEAF_UPDATE_READY_FILE").is_some()
+}
+
+#[tauri::command]
+pub(crate) async fn desktop_confirm_update_ready(app: tauri::AppHandle) -> Result<(),String> {
+    if !update_readiness_pending() { return Ok(()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = PathBuf::from(std::env::var_os("LEAF_UPDATE_READY_FILE").ok_or("Missing update readiness marker.")?);
+        let folder = app.path().app_cache_dir().map_err(|_| "Cannot locate update cache.")?.join("updates").join(CURRENT_TAG);
+        let parent = path.parent().ok_or("Invalid readiness marker.")?;
+        let name = path.file_name().and_then(|s| s.to_str()).ok_or("Invalid readiness marker.")?;
+        let nonce = name.strip_prefix(".leaf-ready-").and_then(|s| s.strip_suffix(".signal")).ok_or("Invalid readiness marker.")?;
+        if nonce.len()!=32 || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) ||
+            !matches!((fs::canonicalize(parent), fs::canonicalize(&folder)), (Ok(a), Ok(b)) if a == b) {
+            return Err("Readiness marker is outside the expected update directory.".into());
+        }
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|_| "Cannot confirm update startup.")?;
+        file.write_all(b"ready").and_then(|_| file.sync_all()).map_err(|_| "Cannot confirm update startup.".to_owned())
+    }).await.map_err(|_| "Update readiness task interrupted.".to_string())?
 }
 #[cfg(test)]
 mod tests {

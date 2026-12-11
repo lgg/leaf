@@ -184,8 +184,19 @@ if ($Mode -eq 'Check' -or $Mode -eq 'Download') {
   } finally { $client.Dispose() }
   exit 0
 }
-# Apply always executes as a separate process AFTER Leaf has confirmed saving
-# recovery drafts and called its native close path.
+# The detached helper waits for Leaf to exit before replacing any executable.
+function WaitForPortableReady($child, [string]$marker, [int]$seconds) {
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  while ($clock.Elapsed.TotalSeconds -lt $seconds) {
+    $child.Refresh()
+    if ($child.HasExited) { return $false }
+    if (Test-Path -LiteralPath $marker -PathType Leaf) {
+      if ([IO.File]::ReadAllText($marker) -ceq 'ready') { return $true }
+    }
+    if ($child.WaitForExit(250)) { return $false }
+  }
+  return $false
+}
 if ($Mode -eq 'Apply') {
   if ($WaitPid -le 0 -or -not $Package -or -not $Target -or $ExpectedSha -notmatch '^[0-9a-f]{64}$') { Fail 'Invalid update handoff.' }
   $failure = Join-Path ([IO.Path]::GetDirectoryName($Package)) 'update-error.log'
@@ -211,12 +222,33 @@ if ($Mode -eq 'Apply') {
         try { $source.CopyTo($dest); $dest.Flush($true) } finally { $source.Dispose(); $dest.Dispose() }
         if (-not (Test-Path -LiteralPath $Target -PathType Leaf)) { Fail 'Original portable EXE is missing.' }
         [IO.File]::Replace($staged,$Target,$backup,$true)
-        Start-Process -FilePath $Target | Out-Null
-        if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue }
+        $marker = Join-Path ([IO.Path]::GetDirectoryName($Package)) ('.leaf-ready-' + [Guid]::NewGuid().ToString('N') + '.signal')
+        $oldReady = $env:LEAF_UPDATE_READY_FILE
+        $child = $null
+        try {
+          $env:LEAF_UPDATE_READY_FILE = $marker
+          $child = Start-Process -FilePath $Target -PassThru
+          if (-not (WaitForPortableReady $child $marker 30)) { Fail 'New Leaf did not confirm successful startup.' }
+          Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+        } catch {
+          # Never terminate a live editor just to roll back: it could hold new edits.
+          if ($null -eq $child -or $child.HasExited) {
+            [IO.File]::Replace($backup,$Target,$null,$true)
+            if ($null -eq $oldReady) { Remove-Item Env:LEAF_UPDATE_READY_FILE -ErrorAction SilentlyContinue }
+            else { $env:LEAF_UPDATE_READY_FILE = $oldReady }
+            Start-Process -FilePath $Target | Out-Null
+          }
+          throw
+        } finally {
+          if ($null -eq $oldReady) { Remove-Item Env:LEAF_UPDATE_READY_FILE -ErrorAction SilentlyContinue }
+          else { $env:LEAF_UPDATE_READY_FILE = $oldReady }
+          if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue }
+          if ($null -ne $child) { $child.Dispose() }
+        }
       } finally {
         $archive.Dispose()
         if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue }
-        # A failed restart leaves the backup for manual recovery.
+        # A live process without a readiness signal leaves the previous executable intact.
       }
     }
     if (Test-Path -LiteralPath $failure) { Remove-Item -LiteralPath $failure -Force -ErrorAction SilentlyContinue }

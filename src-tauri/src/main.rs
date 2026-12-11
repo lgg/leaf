@@ -102,6 +102,7 @@ struct Restored {
     active_index: usize,
     tabs: Vec<RestoredTab>,
     launch_files: Vec<Document>,
+    update_readiness_pending: bool,
 }
 
 fn is_text(path: &Path) -> bool {
@@ -685,7 +686,7 @@ fn restore_session(app: &tauri::AppHandle, state: &DesktopState) -> Result<Resto
             launch_files.push(doc);
         }
     }
-    Ok(Restored { active_index: session.active_index, tabs, launch_files })
+    Ok(Restored { active_index: session.active_index, tabs, launch_files, update_readiness_pending: desktop_updater::update_readiness_pending() })
 }
 
 #[tauri::command]
@@ -745,7 +746,7 @@ fn main() {
         .manage(desktop_updater::UpdaterState::default())
         .invoke_handler(tauri::generate_handler![
             desktop_open_dialog, desktop_open_path, desktop_export_zip, desktop_open_external, desktop_platform, desktop_show_releases, desktop_system_fonts, desktop_save, desktop_restore, desktop_save_session,
-            desktop_updater::desktop_installation_mode, desktop_updater::desktop_check_update, desktop_updater::desktop_download_update, desktop_updater::desktop_apply_update
+            desktop_updater::desktop_installation_mode, desktop_updater::desktop_check_update, desktop_updater::desktop_download_update, desktop_updater::desktop_apply_update, desktop_updater::desktop_confirm_update_ready
         ])
         .run(tauri::generate_context!())
         .expect("Leaf desktop could not start");

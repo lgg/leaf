@@ -492,6 +492,10 @@
         if (notices.length) workspaceNotice(notices.join(' ') + ' Use Save As to choose new paths.');
       }
       for (const doc of data.launchFiles || []) showDocument(doc);
+      if(data.updateReadinessPending===true){
+        try {await invoke('desktop_confirm_update_ready');}
+        catch(_){workspaceNotice('Update startup could not be confirmed. The previous executable is retained for recovery.');}
+      }
     } catch (error) {
       sessionRecoveryBlocked = true;
       workspaceNotice('Native recovery cannot be read. The original recovery file has not been overwritten. Save As any new drafts before closing. ' + safeError(error));

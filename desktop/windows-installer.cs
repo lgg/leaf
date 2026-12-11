@@ -9,7 +9,7 @@ using System.Runtime.InteropServices;
 
 [assembly: AssemblyTitle("Leaf desktop Windows installer")]
 [assembly: AssemblyDescription("Leaf desktop user-scoped installer (Windows 10 and 11, x64)")]
-[assembly: AssemblyVersion("1.10.3.0")]
+[assembly: AssemblyVersion("__LEAF_VERSION__.0")]
 
 internal static class LeafWindowsSetup
 {
@@ -19,8 +19,10 @@ internal static class LeafWindowsSetup
     private const string UninstallScript = @"$ErrorActionPreference = 'Stop'
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\Leaf'
 $exe = Join-Path $dir 'leaf-desktop.exe'
+$previous = Join-Path $dir 'leaf-desktop.previous.exe'
 $startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Leaf.lnk'
 if (Test-Path -LiteralPath $exe -PathType Leaf) { Remove-Item -LiteralPath $exe -Force }
+if (Test-Path -LiteralPath $previous -PathType Leaf) { Remove-Item -LiteralPath $previous -Force }
 if (Test-Path -LiteralPath $startMenu) { Remove-Item -LiteralPath $startMenu -Force }
 $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Leaf'
 if (Test-Path -LiteralPath $registry) { Remove-Item -LiteralPath $registry -Recurse -Force }
@@ -89,6 +91,9 @@ if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Force -ErrorAc
         string exe = Path.Combine(folder, "leaf-desktop.exe");
         string staging = Path.Combine(folder, ".leaf-new-" + Guid.NewGuid().ToString("N") + ".exe");
         string backup = Path.Combine(folder, ".leaf-backup-" + Guid.NewGuid().ToString("N") + ".exe");
+        string previous = Path.Combine(folder, "leaf-desktop.previous.exe");
+        bool installedNew = false;
+        bool hadPrevious = File.Exists(exe);
         try
         {
             using (Stream payload = Assembly.GetExecutingAssembly().GetManifestResourceStream(PayloadName))
@@ -98,12 +103,9 @@ if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Force -ErrorAc
                 payload.CopyTo(output);
                 output.Flush(true);
             }
-            if (File.Exists(exe))
-            {
-                File.Replace(staging, exe, backup, true);
-                if (File.Exists(backup)) File.Delete(backup);
-            }
+            if (hadPrevious) File.Replace(staging, exe, backup, true);
             else File.Move(staging, exe);
+            installedNew = true;
             string uninstall = Path.Combine(folder, "uninstall-leaf.ps1");
             File.WriteAllText(uninstall, UninstallScript, new UTF8Encoding(false));
             MakeShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Leaf.lnk"), exe);
@@ -111,7 +113,7 @@ if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Force -ErrorAc
             {
                 if (key == null) throw new IOException("Cannot register uninstall");
                 key.SetValue("DisplayName", "Leaf desktop");
-                key.SetValue("DisplayVersion", "1.10.3");
+                key.SetValue("DisplayVersion", "__LEAF_VERSION__");
                 key.SetValue("Publisher", "lgg");
                 key.SetValue("InstallLocation", folder);
                 key.SetValue("DisplayIcon", exe);
@@ -119,6 +121,20 @@ if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Force -ErrorAc
                 key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
                 key.SetValue("UninstallString", "\"powershell.exe\" -NoProfile -ExecutionPolicy Bypass -File \"" + uninstall + "\"");
             }
+            if (hadPrevious && File.Exists(backup))
+            {
+                if (File.Exists(previous)) File.Replace(backup, previous, null, true);
+                else File.Move(backup, previous);
+            }
+        }
+        catch
+        {
+            if (installedNew)
+            {
+                if (File.Exists(backup)) File.Replace(backup, exe, null, true);
+                else if (!hadPrevious && File.Exists(exe)) File.Delete(exe);
+            }
+            throw;
         }
         finally
         {
