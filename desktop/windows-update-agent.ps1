@@ -13,14 +13,23 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# Native Rust IPC decodes helper stdout as UTF-8, including non-ASCII release notes and paths.
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $maxAssetSize = 104857600 # 100 MB
 $maxApiSize = 2097152
 function Fail([string]$message) { throw $message }
 function GetVersion([string]$value) {
   if ($value -notmatch '^v([0-9]+)\.([0-9]+)\.([0-9]+)-lgg\.([0-9]+)(?:-windows-rc\.([0-9]+))?$') { return $null }
-  $stable = if ($matches[5]) { 0 } else { 1 }
-  $rc = if ($matches[5]) { [long]$matches[5] } else { 0 }
-  return @([long]$matches[1],[long]$matches[2],[long]$matches[3],[long]$matches[4],[long]$stable,[long]$rc)
+  $parts = @()
+  for ($i=1; $i -le 4; $i++) {
+    $number = 0L
+    if (-not [long]::TryParse([string]$matches[$i],[ref]$number)) { return $null }
+    $parts += $number
+  }
+  $stable = if ($matches[5]) { 0L } else { 1L }
+  $rc = 0L
+  if ($matches[5] -and -not [long]::TryParse([string]$matches[5],[ref]$rc)) { return $null }
+  return @($parts + @($stable,$rc))
 }
 function CompareVersion($a, $b) {
   for ($i=0; $i -lt 6; $i++) {
@@ -52,13 +61,15 @@ function ReadBounded($response, [int]$limit) {
   $stream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
   $memory = New-Object System.IO.MemoryStream
   $buffer = New-Object byte[] 32768
+  $deadline = New-Object System.Threading.CancellationTokenSource
+  $deadline.CancelAfter(45000)
   try {
-    while (($n = $stream.Read($buffer,0,$buffer.Length)) -gt 0) {
+    while (($n = $stream.ReadAsync($buffer,0,$buffer.Length,$deadline.Token).GetAwaiter().GetResult()) -gt 0) {
       if ($memory.Length + $n -gt $limit) { Fail 'GitHub metadata exceeded its maximum size.' }
       $memory.Write($buffer,0,$n)
     }
     return [Text.Encoding]::UTF8.GetString($memory.ToArray())
-  } finally { $memory.Dispose(); $stream.Dispose() }
+  } finally { $deadline.Dispose(); $memory.Dispose(); $stream.Dispose() }
 }
 function TrustedReleases([System.Net.Http.HttpClient]$client, [string]$current, [string]$mode) {
   $currentVersion = GetVersion $current
@@ -161,6 +172,8 @@ if ($Mode -eq 'SelfTest') {
     Fail 'Portable 1.10.5 -> 1.11.0 update comparison failed.'
   }
   if ($null -ne (GetVersion 'v1.10.3-lgg.1-evil/../../')) { Fail 'Untrusted version passed parser.' }
+  if ($null -ne (GetVersion 'v999999999999999999999999999.0.0-lgg.1')) { Fail 'Overflowing release version passed parser.' }
+  if ($null -ne (GetVersion 'v1.0.0-lgg.1-windows-rc.999999999999999999999999999')) { Fail 'Overflowing RC version passed parser.' }
   if ((FileNameForMode 'portable') -cne 'Leaf-Windows-10-11-x64-Portable.zip') { Fail 'Portable asset mismatch.' }
   if ((FileNameForMode 'installed') -cne 'Leaf-Windows-10-11-x64-Setup.exe') { Fail 'Installed asset mismatch.' }
   $readyMarker = Join-Path ([IO.Path]::GetTempPath()) ('.leaf-test-ready-' + [Guid]::NewGuid().ToString('N'))
