@@ -530,9 +530,9 @@
           workspaceNotice('Older desktop drafts were recovered from browser storage' +
             (importedBackups ? ' (plus ' + importedBackups + ' separate backup tabs)' : '') +
             '. Use Save As to choose their file locations.'+
-            (deferredDrafts?' '+deferredDrafts+' additional legacy drafts remain in browser storage. Save and close a document, then use Settings → Document → recover legacy draft.':''));
+            (deferredDrafts?' '+deferredDrafts+' additional legacy drafts remain in browser storage. Save and close a document, then use Settings → Current document → recover legacy draft.':''));
         }else if(deferredDrafts){
-          workspaceNotice('Additional legacy drafts remain in browser storage. Free a tab and use Settings → Document → recover legacy draft.');
+          workspaceNotice('Additional legacy drafts remain in browser storage. Free a tab and use Settings → Current document → recover legacy draft.');
         }
       }
       if (data.tabs && data.tabs.length) {
