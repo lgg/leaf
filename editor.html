@@ -826,7 +826,7 @@
     font-size: 10px;
     line-height: 1.5;
   }
-  #btn-recover-workspace {
+  #btn-recover-workspace, #btn-delete-recovery {
     flex: 0 0 auto;
     max-width: 100%;
     font: 10px 'JetBrains Mono', monospace;
@@ -839,7 +839,7 @@
     overflow-wrap: anywhere;
     text-align: center;
   }
-  #btn-recover-workspace:hover, #btn-recover-workspace:focus-visible {
+  #btn-recover-workspace:hover, #btn-recover-workspace:focus-visible, #btn-delete-recovery:hover, #btn-delete-recovery:focus-visible {
     border-color: var(--accent);
     background: var(--surface);
     outline-offset: 2px;
@@ -1593,6 +1593,7 @@
       <div id="workspace-recovery-row" class="settings-recovery" hidden>
         <span>Another browser window's draft was saved separately.</span>
         <button id="btn-recover-workspace" type="button" aria-label="Restore latest recovery copy">restore backup</button>
+        <button id="btn-delete-recovery" type="button" aria-label="Delete latest historical recovery copy">delete old backup</button>
       </div>
     </section>
     <section id="settings-panel-appearance" class="settings-page" role="tabpanel" aria-labelledby="settings-tab-appearance">
@@ -1780,7 +1781,7 @@
         <div><h3>Leaf</h3><p>A Markdown Editor</p></div>
       </div>
       <div class="settings-about-metadata">
-        <span>Version</span><strong id="about-current-version">v1.13.4-lgg.1</strong>
+        <span>Version</span><strong id="about-current-version">v1.13.5-lgg.1</strong>
         <span>Edition</span><strong id="about-install-type">Web browser</strong>
       </div>
       <h4 class="settings-mini-heading settings-mini-divider">Repositories</h4>
@@ -1813,7 +1814,7 @@
     <p class="about-credit">Vibe coded by <a href="https://github.com/uncle-jasper" target="_blank" rel="noopener noreferrer">Dan</a> · <a href="https://github.com/uncle-jasper/leaf" target="_blank" rel="noopener noreferrer">original repository</a></p>
     <p class="about-credit">updated by <a href="https://github.com/lgg" target="_blank" rel="noopener noreferrer">lgg</a> · <a href="https://github.com/lgg/leaf" target="_blank" rel="noopener noreferrer">fork repository</a></p>
     <p class="about-copy">© 2026</p>
-    <p class="about-version" id="about-dialog-version">v1.13.4-lgg.1</p>
+    <p class="about-version" id="about-dialog-version">v1.13.5-lgg.1</p>
     <p class="about-dialog-edition" id="about-dialog-install-type">Web browser</p>
     <div class="about-dialog-links">
       <a href="https://github.com/lgg/leaf/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
@@ -1832,7 +1833,7 @@
 <script>
 const README_CONTENT = `# Leaf — distraction-free Markdown editor
 
-**Fork version: v1.13.4-lgg.1** · Based on [uncle-jasper/leaf](https://github.com/uncle-jasper/leaf) v1.7 · Maintained by [lgg](https://github.com/lgg).
+**Fork version: v1.13.5-lgg.1** · Based on [uncle-jasper/leaf](https://github.com/uncle-jasper/leaf) v1.7 · Maintained by [lgg](https://github.com/lgg).
 
 Leaf is a focused, offline-capable Markdown and plain-text editor. It runs as a lightweight, single HTML file in a browser, installs as a PWA on phones, and has an **independent Tauri v2 desktop edition** that can edit real files on disk. No account, sync server, analytics or unnecessary background process.
 
@@ -1847,7 +1848,7 @@ Leaf is a focused, offline-capable Markdown and plain-text editor. It runs as a 
 | Linux x64 | Published prerelease | [GitHub Releases](https://github.com/lgg/leaf/releases) — DEB or AppImage |
 | macOS Intel / Apple Silicon | Automated prerelease target | [GitHub Releases](https://github.com/lgg/leaf/releases) — universal DMG or APP archive (when published) |
 
-The unified v1.13.4 release pipeline builds Windows, Linux and universal macOS on standard GitHub-hosted runners. All six packages must pass automated checks before an unsigned prerelease is published with SHA-256 checksums. [Manual GUI acceptance](https://github.com/lgg/leaf/issues/11) remains separate.
+The unified v1.13.5 release pipeline builds Windows, Linux and universal macOS on standard GitHub-hosted runners. All six packages must pass automated checks before an unsigned prerelease is published with SHA-256 checksums. [Manual GUI acceptance](https://github.com/lgg/leaf/issues/11) remains separate.
 
 - **Windows:** unzip the Portable ZIP and launch \`leaf-desktop.exe\`, or run the per-user Setup EXE. Microsoft Edge WebView2 Runtime is required.
 - **Linux:** install the DEB with \`sudo apt install ./Leaf-linux-x64.deb\` on a compatible Debian-based distribution, or use \`chmod +x Leaf-linux-x64.AppImage\` followed by \`./Leaf-linux-x64.AppImage\`. A compatible WebKitGTK runtime is required; AppImage launch may also require FUSE support.
@@ -1907,7 +1908,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
 \`\`\`
 
-The Windows executable is produced under the Rust target output (not committed). CI remaps local Rust/Cargo source directories and rejects generated executables that still expose user or runner paths (including UTF-16). A fail-closed, length-preserving sanitizer can redact **one** unambiguous Rust \`.rs\` source-location string from unsigned PE read-only data; it refuses ambiguous paths, executable code sections and signed files. The independent strict binary privacy scan must still pass after this step. Treat test artifacts as unaccepted previews until the manual Windows GUI checklist is complete. CI uses built-in Windows PowerShell to produce a portable ZIP and a separate unsigned graphical installer compiled with the already-present .NET Framework C# compiler. The installer verifies an embedded SHA-256 fingerprint before copying the app into the user's local application data, adding a Start menu shortcut and registering user-scoped uninstall. Neither new system tools nor an administrative installation are required. NSIS/MSI packaging is intentionally out of scope. The desktop staging directory and generated Windows icon are ignored by Git.
+The Windows executable is produced under the Rust target output (not committed). CI remaps local Rust/Cargo source directories and rejects generated executables that still expose user or runner paths (including UTF-16). The independent strict binary privacy scan must pass on the unmodified compiler output. If a path leaks, repair the build configuration instead of editing the executable. Treat test artifacts as unaccepted previews until the manual Windows GUI checklist is complete. CI uses built-in Windows PowerShell to produce a portable ZIP and a separate unsigned graphical installer compiled with the already-present .NET Framework C# compiler. The installer verifies an embedded SHA-256 fingerprint before copying the app into the user's local application data, adding a Start menu shortcut and registering user-scoped uninstall. Neither new system tools nor an administrative installation are required. NSIS/MSI packaging is intentionally out of scope. The desktop staging directory and generated Windows icon are ignored by Git.
 
 The unified workflow tests and packages all three platforms, validates exact-build artifacts, and publishes one prerelease after all jobs succeed. See the release matrix for details.
 
@@ -4718,7 +4719,7 @@ function persistWorkspace() {
     if(payload===workspaceLastPayload&&
         (!workspaceConflictMode||journalCurrent)&&(!needsJournal||journalCurrent)) return true;
     const raw = JSON.stringify({
-      ...JSON.parse(payload), writerId: workspaceWriterId,
+      ...snapshot, writerId: workspaceWriterId,
       savedAt: new Date().toISOString()
     });
     // localStorage read/compare/write is not atomic across browser processes.
@@ -4748,9 +4749,8 @@ function persistWorkspace() {
       if(typeof refreshRecoveryControl==='function')refreshRecoveryControl();
     } else {
       workspaceLastRaw = raw;
-      // Do not delete a legacy autosave unless its contents were migrated.
-      // Declining recovery or a corrupt primary must never erase that draft.
     }
+    storageWarningShown = false;
     return true;
   } catch (error) {
     if (!storageWarningShown) {
@@ -4860,6 +4860,15 @@ function availableWorkspaceRecoveries() {
   return results.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 }
 
+function sameWorkspaceBody(left,right){
+  if(left===right)return true;
+  try{
+    const a=JSON.parse(left),b=JSON.parse(right);
+    if(!a||!b||!Array.isArray(a.tabs)||!Array.isArray(b.tabs))return false;
+    return JSON.stringify({version:a.version,activeTabId:a.activeTabId,tabs:a.tabs})===
+      JSON.stringify({version:b.version,activeTabId:b.activeTabId,tabs:b.tabs});
+  }catch(_){return false;}
+}
 function refreshRecoveryControl() {
   const container = document.getElementById('workspace-recovery-row');
   if(typeof isLeafNativeDesktop==='function'&&isLeafNativeDesktop()){container.hidden=true;return;}
@@ -4898,8 +4907,10 @@ document.getElementById('btn-recover-workspace').addEventListener('click', () =>
     // Preserve this window's actual workspace too, even if its most recent
     // save went to a separate conflict key instead of the primary.
     const liveRaw=JSON.stringify({...workspaceSnapshot(),savedAt:new Date().toISOString()});
-    const liveKey=WORKSPACE_CONFLICT_PREFIX+'before-restore-live-'+Date.now().toString(36)+'-'+workspaceWriterId;
-    localStorage.setItem(liveKey,liveRaw);
+    if(!sameWorkspaceBody(primaryRaw,liveRaw)){
+      const liveKey=WORKSPACE_CONFLICT_PREFIX+'before-restore-live-'+Date.now().toString(36)+'-'+workspaceWriterId;
+      localStorage.setItem(liveKey,liveRaw);
+    }
     if (!restoreWorkspace(backup.raw)) {
       workspaceNotice('Recovery data is invalid. Your current draft was left untouched.');
       return;
@@ -4918,6 +4929,19 @@ document.getElementById('btn-recover-workspace').addEventListener('click', () =>
   } catch (error) {
     workspaceNotice('Could not complete recovery. Export your documents before closing this page.');
   }
+});
+
+document.getElementById('btn-delete-recovery').addEventListener('click',()=>{
+  if(isLeafNativeDesktop())return;
+  const backup=availableWorkspaceRecoveries().find(item=>item.key.startsWith(WORKSPACE_CONFLICT_PREFIX+'before-restore-'));
+  if(!backup){workspaceNotice('No historical backup to delete. Active conflict drafts are preserved.');return;}
+  if(!confirm('Permanently delete the historical recovery copy from '+new Date(backup.savedAt).toLocaleString()+'? Export or restore its documents first if needed.'))return;
+  try{
+    if(localStorage.getItem(backup.key)!==backup.raw){workspaceNotice('The backup changed; retry.');return;}
+    localStorage.removeItem(backup.key);
+    refreshRecoveryControl();
+    workspaceNotice('Historical backup deleted. Current documents and active conflict drafts remain untouched.');
+  }catch(_){workspaceNotice('The historical backup could not be deleted.');}
 });
 
 function markDirty() {

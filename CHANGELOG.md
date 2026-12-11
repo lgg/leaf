@@ -4,6 +4,16 @@
 
 - Add an opt-in internal EN/RU physical keyboard layout, configurable by recording a shortcut, with a hideable floating language switcher and independent vertical/horizontal placement. Preserve normal system input when disabled and use Leaf's existing document history for remapped text.
 
+## v1.13.5-lgg.1 — 2026-12-11 (Quality and architecture audit)
+
+- Parse Markdown from source tokens rather than rewriting generated HTML; preserve code spans, fenced code and URL destinations.
+- Use explicit native workspace registration and checked markup slots; do not rewrite executable web JavaScript during desktop staging.
+- Coalesce native recovery snapshots, bound serialized recovery size, move filesystem I/O off the UI thread, and validate opened regular-file handles.
+- Cancel superseded status animations and remove periodic Just Write polling. Reduce redundant browser recovery copies and provide explicit historical-backup deletion.
+- Verify unchanged Windows compiler output, derive installer version from application configuration, and retain the prior executable until portable update startup is confirmed; keep installed rollback executable.
+- Use the GitHub-hosted Intel macOS image to produce both universal CPU slices; retain candidate artifacts for three days.
+- Add behavior-focused regressions and repository engineering rules. Manual GUI acceptance and portable compare-and-swap against unrelated writers remain explicit limitations.
+
 ## v1.13.4-lgg.1 — 2026-12-11 (Cross-platform CI and packaging)
 
 - Move all CI and packaging to standard GitHub-hosted Windows, Ubuntu and macOS runners.

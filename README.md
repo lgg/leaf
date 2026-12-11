@@ -14,7 +14,7 @@ Offline-capable in your browser, on mobile, and on Windows, Linux and macOS.
 [![macOS downloads](https://img.shields.io/badge/MACOS-454545?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/lgg/leaf/releases)
 [![Linux downloads](https://img.shields.io/badge/LINUX-454545?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/lgg/leaf/releases)
 
-![Fork version v1.13.4-lgg.1](https://img.shields.io/badge/version-v1.13.4--lgg.1-8b6e4e)
+![Fork version v1.13.5-lgg.1](https://img.shields.io/badge/version-v1.13.5--lgg.1-8b6e4e)
 ![Platform web, PWA, Windows, Linux and macOS](https://img.shields.io/badge/platform-web%20%2F%20PWA%20%2F%20Windows%20%2F%20Linux%20%2F%20macOS-555)
 ![Offline capable](https://img.shields.io/badge/offline-yes-3a6640)
 
@@ -37,7 +37,7 @@ Leaf is a focused, offline-capable Markdown and plain-text editor. It runs as a 
 | Linux x64 | Published prerelease | [GitHub Releases](https://github.com/lgg/leaf/releases) — DEB or AppImage |
 | macOS Intel / Apple Silicon | Automated prerelease target | [GitHub Releases](https://github.com/lgg/leaf/releases) — universal DMG or APP archive (when published) |
 
-The unified v1.13.4 release pipeline builds Windows, Linux and universal macOS on standard GitHub-hosted runners. All six packages must pass automated checks before an unsigned prerelease is published with SHA-256 checksums. [Manual GUI acceptance](https://github.com/lgg/leaf/issues/11) remains separate.
+The unified v1.13.5 release pipeline builds Windows, Linux and universal macOS on standard GitHub-hosted runners. All six packages must pass automated checks before an unsigned prerelease is published with SHA-256 checksums. [Manual GUI acceptance](https://github.com/lgg/leaf/issues/11) remains separate.
 
 - **Windows:** unzip the Portable ZIP and launch `leaf-desktop.exe`, or run the per-user Setup EXE. Microsoft Edge WebView2 Runtime is required.
 - **Linux:** install the DEB with `sudo apt install ./Leaf-linux-x64.deb` on a compatible Debian-based distribution, or use `chmod +x Leaf-linux-x64.AppImage` followed by `./Leaf-linux-x64.AppImage`. A compatible WebKitGTK runtime is required; AppImage launch may also require FUSE support.
@@ -97,7 +97,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
 ```
 
-The Windows executable is produced under the Rust target output (not committed). CI remaps local Rust/Cargo source directories and rejects generated executables that still expose user or runner paths (including UTF-16). A fail-closed, length-preserving sanitizer can redact **one** unambiguous Rust `.rs` source-location string from unsigned PE read-only data; it refuses ambiguous paths, executable code sections and signed files. The independent strict binary privacy scan must still pass after this step. Treat test artifacts as unaccepted previews until the manual Windows GUI checklist is complete. CI uses built-in Windows PowerShell to produce a portable ZIP and a separate unsigned graphical installer compiled with the already-present .NET Framework C# compiler. The installer verifies an embedded SHA-256 fingerprint before copying the app into the user's local application data, adding a Start menu shortcut and registering user-scoped uninstall. Neither new system tools nor an administrative installation are required. NSIS/MSI packaging is intentionally out of scope. The desktop staging directory and generated Windows icon are ignored by Git.
+The Windows executable is produced under the Rust target output (not committed). CI remaps local Rust/Cargo source directories and rejects generated executables that still expose user or runner paths (including UTF-16). The independent strict binary privacy scan must pass on the unmodified compiler output. If a path leaks, repair the build configuration instead of editing the executable. Treat test artifacts as unaccepted previews until the manual Windows GUI checklist is complete. CI uses built-in Windows PowerShell to produce a portable ZIP and a separate unsigned graphical installer compiled with the already-present .NET Framework C# compiler. The installer verifies an embedded SHA-256 fingerprint before copying the app into the user's local application data, adding a Start menu shortcut and registering user-scoped uninstall. Neither new system tools nor an administrative installation are required. NSIS/MSI packaging is intentionally out of scope. The desktop staging directory and generated Windows icon are ignored by Git.
 
 The unified workflow tests and packages all three platforms, validates exact-build artifacts, and publishes one prerelease after all jobs succeed. See the release matrix for details.
 

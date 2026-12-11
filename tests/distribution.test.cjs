@@ -9,7 +9,7 @@ const workflow = p => read('.github/workflows/' + p + '.yml');
 test('packaging preserves product, version and native targets', () => {
   const base = JSON.parse(read('src-tauri/tauri.conf.json'));
   assert.equal(base.productName, 'Leaf');
-  assert.equal(base.version, '1.13.4');
+  assert.equal(base.version, '1.13.5');
   assert.deepEqual(JSON.parse(read('src-tauri/tauri.linux.conf.json')).bundle.targets, ['deb','appimage']);
   const mac = JSON.parse(read('src-tauri/tauri.macos.conf.json')).bundle;
   assert.deepEqual(mac.targets, ['app','dmg']);
@@ -22,13 +22,13 @@ test('one entrypoint uses only standard hosted runners and read-only builds', ()
   assert.match(release, /needs: \[web, windows, linux, macos\]/);
   assert.match(release, /refs\/heads\/main/);
   assert.match(release, /github.event_name != 'pull_request'/);
-  for (const [file, runner] of [['desktop-windows','windows-2022'], ['desktop-linux','ubuntu-24.04'], ['desktop-macos','macos-15'], ['web-pwa','ubuntu-24.04']]) {
+  for (const [file, runner] of [['desktop-windows','windows-2022'], ['desktop-linux','ubuntu-24.04'], ['desktop-macos','macos-15-intel'], ['web-pwa','ubuntu-24.04']]) {
     const source = workflow(file);
     assert.ok(source.includes('runs-on: ' + runner));
     assert.match(source, /workflow_call:/);
     assert.match(source, /contents: read/);
     assert.doesNotMatch(source, /self-hosted|leaf-runner-ci|leaf-runner-macos-ci/);
-    for (const line of source.match(/retention-days: \d+/g) || []) assert.equal(line, 'retention-days: 1');
+    for (const line of source.match(/retention-days: \d+/g) || []) assert.equal(line, 'retention-days: 3');
     assert.ok(release.includes('./.github/workflows/' + file + '.yml'));
   }
   assert.doesNotMatch(release, /self-hosted/);

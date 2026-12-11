@@ -56,4 +56,4 @@ jobs:
           name: leaf-linux-x64-release-candidate
           path: release-assets/*
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 3

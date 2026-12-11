@@ -36,9 +36,9 @@ test('Tauri capabilities do not enable unrestricted file system APIs', () => {
 test('Tauri and web release identifiers are coherent', () => {
   const config = require('../src-tauri/tauri.conf.json');
   const cargo = fs.readFileSync(path.join(root, 'src-tauri', 'Cargo.toml'), 'utf8');
-  assert.equal(config.version, '1.13.4');
-  assert.match(cargo, /version = "1\.13\.4"/);
-  assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /1\.13\.4-lgg\.1/);
+  assert.equal(config.version, '1.13.5');
+  assert.match(cargo, /version = "1\.13\.5"/);
+  assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /1\.13\.5-lgg\.1/);
 });
 
 test('desktop stage creates offline assets without adding web-only service worker', () => {
@@ -72,7 +72,7 @@ test('desktop stage creates offline assets without adding web-only service worke
   assert.ok(dist.includes('id="chk-about-show-startup"'));
   assert.ok(dist.includes('id="about-dialog-version"'));
   assert.ok(dist.includes('const SETTINGS_TAB_NAMES = Array.from('), 'all six settings tabs must be interactive');
-  assert.ok(dist.includes('id="about-dialog-version">v1.13.4-lgg.1'), 'welcome popup must have actual new version');
+  assert.ok(dist.includes('id="about-dialog-version">v1.13.5-lgg.1'), 'welcome popup must have actual new version');
   // Regressions seen in v1.11.1: old native startup defaults forced Welcome
   // back on, and Settings remained visible underneath the popup after restart.
   assert.ok(dist.includes("const ABOUT_STARTUP_KEY = 'leaf-about-startup-explicit-v1'"));
@@ -82,7 +82,7 @@ test('desktop stage creates offline assets without adding web-only service worke
   assert.ok(dist.includes("document.getElementById('settings-overlay').style.display='none';"));
   assert.ok(!dist.includes("aboutStartup.checked = document.body.dataset.leafDesktop === 'true'"));
 
-  assert.ok(dist.includes('id="about-current-version">v1.13.4-lgg.1'), 'Settings About must have current version');
+  assert.ok(dist.includes('id="about-current-version">v1.13.5-lgg.1'), 'Settings About must have current version');
   const popup = dist.slice(dist.indexOf('<!-- About Modal -->'),dist.indexOf('<script>',dist.indexOf('<!-- About Modal -->')));
   assert.ok(popup.includes('original repository') && popup.includes('fork repository'), 'welcome popup credits must not regress');
   assert.ok(!popup.includes('Version, repositories and updates are in Settings'));
@@ -265,7 +265,7 @@ test('Windows CI blocks public binaries until private-path scanning passes', () 
   assert.ok(scan > 0 && binaryUpload > scan && portableUpload > scan);
   assert.ok(yaml.includes('CARGO_ENCODED_RUSTFLAGS'));
   assert.ok(yaml.includes('node desktop/check-binary.cjs src-tauri/target/release/leaf-desktop.exe'));
-  assert.ok(yaml.includes('retention-days: 1'));
+  assert.ok(yaml.includes('retention-days: 3'));
   assert.ok(!yaml.includes('pull_request:'));
   assert.ok(yaml.includes('windows-2022'));
 });
@@ -344,14 +344,14 @@ test('native save calls are serialized so concurrent file writes cannot use stal
   assert.deepEqual(observed,['save-start','save-end','save-as-start','save-as-end']);
 });
 
-test('privacy-gated smoke-test artifacts remain available for a one-day artifact retention window', () => {
+test('privacy-gated smoke-test artifacts remain available for a three-day artifact retention window', () => {
   const yaml = fs.readFileSync(path.join(root,'.github/workflows/desktop-windows.yml'),'utf8');
   const scan = yaml.indexOf('Verify compiled EXE contains no private workstation paths');
   const binary = yaml.indexOf('Retain Windows binary for smoke testing');
   const portable = yaml.indexOf('Retain portable ZIP for smoke testing');
   assert.ok(scan > 0 && binary > scan && portable > scan);
-  assert.match(yaml.slice(binary, portable), /retention-days: 1/);
-  assert.match(yaml.slice(portable), /retention-days: 1/);
+  assert.match(yaml.slice(binary, portable), /retention-days: 3/);
+  assert.match(yaml.slice(portable), /retention-days: 3/);
 });
 
 test('privacy diagnostics report only numeric counts, never workstation paths', () => {
@@ -428,56 +428,12 @@ test('Windows linker is configured to avoid embedding absolute PDB paths', () =>
   assert.ok(flags > 0 && build > flags);
 });
 
-test('unsigned PE source metadata cleanup only rewrites one read-only Rust path', () => {
-  const {sanitizeRustPathMetadata} = require('../desktop/sanitize-binary.cjs');
-  const {countLeaks} = require('../desktop/check-binary.cjs');
-  function syntheticPe() {
-    const bytes = Buffer.alloc(2048);
-    bytes.write('MZ', 0, 'ascii');
-    bytes.writeUInt32LE(0x80, 0x3c);
-    bytes.write('PE\0\0', 0x80, 'ascii');
-    bytes.writeUInt16LE(1, 0x86); // COFF number of sections
-    bytes.writeUInt16LE(0xe0, 0x94); // PE optional header size
-    bytes.writeUInt16LE(0x20b, 0x98); // x64 PE+
-    const section = 0x80 + 24 + 0xe0;
-    bytes.write('.rdata', section, 'ascii');
-    bytes.writeUInt32LE(0x400, section + 16);
-    bytes.writeUInt32LE(0x200, section + 20);
-    bytes.writeUInt32LE(0x40000040, section + 36);
-    return bytes;
-  }
-  const input = syntheticPe();
-  const path = 'C:' + String.fromCharCode(92) + 'Users' +
-    String.fromCharCode(92) + 'SyntheticUser' + String.fromCharCode(92) +
-    'repository' + String.fromCharCode(92) + 'src' +
-    String.fromCharCode(92) + 'main.rs';
-  input.write(path, 0x280, 'ascii');
-  const fixed = sanitizeRustPathMetadata(input);
-  assert.equal(fixed.replacements, 1);
-  assert.equal(fixed.bytes.length, input.length);
-  assert.equal(countLeaks(fixed.bytes, {}), 0);
-  assert.equal(countLeaks(input, {}), 1);
-  assert.ok(!fixed.bytes.toString('latin1').includes('SyntheticUser'));
-  assert.equal(input.toString('latin1', 0x280, 0x280 + path.length), path);
-  assert.deepEqual(sanitizeRustPathMetadata(fixed.bytes).bytes, fixed.bytes);
-  const executableSection = Buffer.from(input);
-  const section = 0x80 + 24 + 0xe0;
-  executableSection.writeUInt32LE(0x60000020, section + 36);
-  assert.throws(() => sanitizeRustPathMetadata(executableSection), /read-only/);
-  const signed = Buffer.from(input);
-  signed.writeUInt32LE(128, 0x98 + 112 + 4 * 8 + 4);
-  assert.throws(() => sanitizeRustPathMetadata(signed), /signed/);
-  const ambiguous = Buffer.from(input);
-  ambiguous.write(path, 0x400, 'ascii');
-  assert.throws(() => sanitizeRustPathMetadata(ambiguous), /Ambiguous/);
-});
-
-test('privacy-gated PE cleanup must precede the unchanged independent binary scan', () => {
+test('Windows production binary is scanned as built and never rewritten', () => {
   const yaml = fs.readFileSync(path.join(root,'.github/workflows/desktop-windows.yml'),'utf8');
-  const sanitizer = yaml.indexOf('node desktop/sanitize-binary.cjs src-tauri/target/release/leaf-desktop.exe');
   const scanner = yaml.indexOf('node desktop/check-binary.cjs src-tauri/target/release/leaf-desktop.exe');
   const upload = yaml.indexOf('Retain Windows binary for smoke testing');
-  assert.ok(sanitizer > 0 && scanner > sanitizer && upload > scanner);
+  assert.ok(scanner > 0 && upload > scanner);
+  assert.ok(!yaml.includes('sanitize-binary.cjs'));
   assert.ok(yaml.includes('if ($LASTEXITCODE -ne 0) { throw "Private path scan failed'));
 });
 
@@ -645,7 +601,7 @@ test('native Windows updater checks prereleases and requires separate download a
   const main = fs.readFileSync(path.join(root,'src-tauri','src','main.rs'),'utf8');
   const updateCss = fs.readFileSync(path.join(root,'desktop','desktop-updater.css'),'utf8');
   const release = fs.readFileSync(path.join(root,'.github','workflows','desktop-release.yml'),'utf8');
-  assert.match(rust, /CURRENT_TAG: &str = "v1\.13\.4-lgg\.1"/);
+  assert.match(rust, /CURRENT_TAG: &str = "v1\.13\.5-lgg\.1"/);
   for (const action of ['desktop_check_update','desktop_download_update','desktop_apply_update']) {
     assert.ok(main.includes('desktop_updater::'+action));
     assert.ok(bridge.includes("'"+action+"'"));

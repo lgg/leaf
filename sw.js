@@ -1,4 +1,4 @@
-const CACHE = 'leaf-lgg-v26';
+const CACHE = 'leaf-lgg-v27';
 const ASSETS = [
   './editor.html',
   './index.html',

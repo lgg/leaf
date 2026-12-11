@@ -86,7 +86,7 @@ jobs:
           name: leaf-cargo-lock-review
           path: src-tauri/Cargo.lock
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 3
 
       - name: Compile Windows desktop executable with private paths remapped
         run: |
@@ -186,10 +186,7 @@ jobs:
 
       - name: Verify compiled EXE contains no private workstation paths
         run: |
-          # Reject ambiguous metadata; only patch one bounded Rust .rs source
-          # string in unsigned PE read-only data, preserving binary offsets.
-          node desktop/sanitize-binary.cjs src-tauri/target/release/leaf-desktop.exe
-          if ($LASTEXITCODE -ne 0) { throw "Source metadata sanitizer failed; artifact upload blocked." }
+          # Inspect the original compiler output; never rewrite a built executable.
           node desktop/check-binary.cjs src-tauri/target/release/leaf-desktop.exe
           if ($LASTEXITCODE -ne 0) { throw "Private path scan failed; Windows artifact upload blocked." }
 
@@ -218,7 +215,7 @@ jobs:
           name: leaf-windows-user-setup
           path: src-tauri/target/release/Leaf-windows-x64-setup.exe
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 3
 
       - name: Retain Windows binary for smoke testing (not a release)
         uses: actions/upload-artifact@v4
@@ -226,7 +223,7 @@ jobs:
           name: leaf-windows-smoke-test
           path: src-tauri/target/release/leaf-desktop.exe
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 3
 
       - name: Retain portable ZIP for smoke testing (not a release)
         uses: actions/upload-artifact@v4
@@ -234,4 +231,4 @@ jobs:
           name: leaf-windows-portable-smoke-test
           path: src-tauri/target/release/leaf-desktop-portable.zip
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 3

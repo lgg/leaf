@@ -508,15 +508,16 @@ test('restoring a backup preserves the prior primary and writes recovered conten
     "function restoreWorkspace(raw){deps.state.value=JSON.parse(raw);workspaceConflictMode=true;return true}" +
     "function workspaceNotice(message){deps.notices.push(message)}" +
     "function refreshRecoveryControl(){}" +
-    source + ';return deps.btn.handle;';
+    between('function sameWorkspaceBody(', 'function refreshRecoveryControl()')+
+    source.slice(0,source.indexOf("document.getElementById('btn-delete-recovery')")) + ';return deps.btn.handle;';
   const holder={value:state};
   const deps={storage,btn,modal,backup,state:holder,notices,fail:true};
   const click=new Function('deps',code)(deps);
   click();assert.equal(holder.value.tabs[0].content,'Old');assert.match(notices[0],/cancelled/);
   deps.fail=false;click();
   assert.equal(JSON.parse(data['leaf-workspace-v1']).tabs[0].content,'Recovered');
-  assert.equal(Object.keys(data).filter(k=>k.startsWith('leaf-workspace-conflict-before-restore-')).length,2);
-  assert.ok(Object.entries(data).some(([k,v])=>k.includes('before-restore-live-')&&JSON.parse(v).tabs[0].content==='Old'));
+  assert.equal(Object.keys(data).filter(k=>k.startsWith('leaf-workspace-conflict-before-restore-')).length,1);
+  assert.ok(Object.entries(data).some(([k,v])=>k.includes('before-restore-')&&JSON.parse(v).tabs[0].content==='Old'));
   assert.equal(modal.style.display,'none');
   assert.ok(notices.some(x=>x.includes('Recovered draft restored')));
 });
@@ -619,14 +620,14 @@ test('valid custom HEX input saves the choice; invalid input does not', () => {
 
 test('GitHub Pages service worker prefers fresh HTML and keeps an offline fallback', () => {
   const sw=fs.readFileSync(path.join(__dirname,'..','sw.js'),'utf8');
-  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v26'"));
+  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v27'"));
   assert.ok(sw.includes("request.mode === 'navigate'"));
   assert.ok(sw.includes("fetch(request).then(response"));
   assert.ok(sw.includes("caches.match('./editor.html')"));
 });
 
 test('fork version matches README, changelog and visible About version', () => {
-  const version='1.13.4-lgg.1';
+  const version='1.13.5-lgg.1';
   const readme=fs.readFileSync(path.join(__dirname,'..','README.md'),'utf8').replace(/\r\n/g, '\n');
   const changelog=fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8');
   assert.ok(html.includes('id="about-current-version">v'+version+'</strong>'));
