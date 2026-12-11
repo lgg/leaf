@@ -18,3 +18,4 @@ jobs:
         with:
           node-version: '22'
       - run: node --test tests/leaf.test.cjs
+      - run: python3 -m unittest discover -s tests -p test_publish_release.py

@@ -2095,3 +2095,17 @@ test('Markdown tokens preserve literal code and URL destinations', () => {
   assert.ok(parseMarkdown('**bold** and _italic_').includes('<strong>bold</strong> and <em>italic</em>'));
   assert.ok(parseMarkdown('[a](java\nscript:alert(1))').includes('href="#"'));
 });
+
+test('status message cancellation prevents stale timers from overwriting the new message', () => {
+  const source=between('let statusMsgBusy = false;', 'const editor  = ');
+  let id=0;const jobs=new Map(),nodes=new Map();
+  const document={getElementById(name){if(!nodes.has(name))nodes.set(name,{textContent:'',style:{},checked:true,classList:{add(){},remove(){}}});return nodes.get(name);}};
+  const api=new Function('document','setTimeout','clearTimeout',source+';return {typeStatusMessage,cancelStatusMessage};')(
+    document,(fn,ms)=>{jobs.set(++id,{fn,ms});return id;},key=>jobs.delete(key));
+  api.typeStatusMessage('OLD');const old=[...jobs.values()][0];
+  api.cancelStatusMessage();assert.equal(jobs.size,0);
+  api.typeStatusMessage('NEW');old.fn();
+  assert.equal(document.getElementById('welcome-msg').textContent,'');
+  const next=[...jobs.entries()][0];jobs.delete(next[0]);next[1].fn();
+  assert.equal(document.getElementById('welcome-msg').textContent,'N');
+});

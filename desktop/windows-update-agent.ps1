@@ -126,6 +126,18 @@ function DownloadAsset([System.Net.Http.HttpClient]$client, [string]$url, [strin
     } finally { $hasher.Dispose(); $file.Dispose(); $stream.Dispose() }
   } finally { $response.Dispose() }
 }
+function WaitForPortableReady($child, [string]$marker, [int]$seconds) {
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  while ($clock.Elapsed.TotalSeconds -lt $seconds) {
+    $child.Refresh()
+    if ($child.HasExited) { return $false }
+    if (Test-Path -LiteralPath $marker -PathType Leaf) {
+      if ([IO.File]::ReadAllText($marker) -ceq 'ready') { return $true }
+    }
+    if ($child.WaitForExit(250)) { return $false }
+  }
+  return $false
+}
 if ($Mode -eq 'SelfTest') {
   $prev = @(GetVersion 'v1.10.2-lgg.1-windows-rc.1')
   $next = @(GetVersion 'v1.10.3-lgg.1-windows-rc.1')
@@ -149,6 +161,13 @@ if ($Mode -eq 'SelfTest') {
   if ($null -ne (GetVersion 'v1.10.3-lgg.1-evil/../../')) { Fail 'Untrusted version passed parser.' }
   if ((FileNameForMode 'portable') -cne 'Leaf-Windows-10-11-x64-Portable.zip') { Fail 'Portable asset mismatch.' }
   if ((FileNameForMode 'installed') -cne 'Leaf-Windows-10-11-x64-Setup.exe') { Fail 'Installed asset mismatch.' }
+  $readyMarker = Join-Path ([IO.Path]::GetTempPath()) ('.leaf-test-ready-' + [Guid]::NewGuid().ToString('N'))
+  $liveProcess = Get-Process -Id $PID
+  try {
+    if (WaitForPortableReady $liveProcess $readyMarker 0) { Fail 'Missing readiness marker accepted.' }
+    [IO.File]::WriteAllText($readyMarker,'ready')
+    if (-not (WaitForPortableReady $liveProcess $readyMarker 1)) { Fail 'Valid readiness signal rejected.' }
+  } finally { Remove-Item -LiteralPath $readyMarker -Force -ErrorAction SilentlyContinue }
   Write-Output 'Updater self-tests passed.'
   exit 0
 }
@@ -185,18 +204,6 @@ if ($Mode -eq 'Check' -or $Mode -eq 'Download') {
   exit 0
 }
 # The detached helper waits for Leaf to exit before replacing any executable.
-function WaitForPortableReady($child, [string]$marker, [int]$seconds) {
-  $clock = [Diagnostics.Stopwatch]::StartNew()
-  while ($clock.Elapsed.TotalSeconds -lt $seconds) {
-    $child.Refresh()
-    if ($child.HasExited) { return $false }
-    if (Test-Path -LiteralPath $marker -PathType Leaf) {
-      if ([IO.File]::ReadAllText($marker) -ceq 'ready') { return $true }
-    }
-    if ($child.WaitForExit(250)) { return $false }
-  }
-  return $false
-}
 if ($Mode -eq 'Apply') {
   if ($WaitPid -le 0 -or -not $Package -or -not $Target -or $ExpectedSha -notmatch '^[0-9a-f]{64}$') { Fail 'Invalid update handoff.' }
   $failure = Join-Path ([IO.Path]::GetDirectoryName($Package)) 'update-error.log'

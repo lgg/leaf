@@ -73,6 +73,6 @@ test('publisher verifies exact source, complete inventory and remote digests bef
   const release = workflow('desktop-release');
   const publisher = read('desktop/publish-release.py');
   for (const name of ['leaf-windows-portable-smoke-test','leaf-windows-user-setup','leaf-linux-x64-release-candidate','leaf-macos-universal-release-candidate']) assert.ok(release.includes(name));
-  for (const text of ['Producer SHA-256 mismatch','Native updater tag does not match release','Remote asset digest or size mismatch','assert len(packages) == 6','current_main()','--draft=false','--prerelease','SHA256SUMS.txt']) assert.ok(publisher.includes(text));
+  for (const text of ['Producer SHA-256 mismatch','Native updater tag does not match release','Remote asset digest or size mismatch','require(len(packages) == 6','current_main()','ensure_exact_tag(repo, tag, sha)','--draft=false','--prerelease','SHA256SUMS.txt']) assert.ok(publisher.includes(text));
   assert.doesNotMatch(publisher, /--clobber/);
 });

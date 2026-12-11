@@ -1,0 +1,73 @@
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import zipfile
+
+spec = importlib.util.spec_from_file_location("publisher", Path(__file__).resolve().parents[1] / "desktop" / "publish-release.py")
+publisher = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(publisher)
+
+
+class PublisherTests(unittest.TestCase):
+    tag = "v1.13.5-lgg.1"
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.input = self.root / "input"
+        self.output = self.root / "output"
+        for folder in ["portable", "setup", "linux", "macos"]:
+            (self.input / folder).mkdir(parents=True)
+        with zipfile.ZipFile(self.input / "portable" / "leaf-desktop-portable.zip", "w") as archive:
+            archive.writestr("leaf-desktop.exe", b"MZ" + self.tag.encode() + b"x" * 2048)
+        (self.input / "setup" / "Leaf-windows-x64-setup.exe").write_bytes(b"MZ" + b"s" * 2048)
+        for folder, names in {
+            "linux": ["Leaf-linux-x64.deb", "Leaf-linux-x64.AppImage"],
+            "macos": ["Leaf-macos-universal-app.tar.gz", "Leaf-macos-universal.dmg"],
+        }.items():
+            for name in names:
+                (self.input / folder / name).write_bytes(name.encode() + b"x" * 2048)
+            (self.input / folder / f"SHA256SUMS.{folder}.txt").write_text(
+                "".join(f"{publisher.digest(self.input / folder / name)}  {name}\n" for name in names))
+
+    def test_complete_inventory_and_real_checksums(self):
+        files, expected = publisher.prepare_assets(self.input, self.output, self.tag)
+        self.assertEqual(len(files), 7)
+        self.assertEqual(len((self.output / "SHA256SUMS.txt").read_text().splitlines()), 6)
+        for path in files:
+            publisher.verify_asset({"name": path.name, "state": "uploaded", "digest": "sha256:" + publisher.digest(path), "size": path.stat().st_size}, expected)
+        with self.assertRaisesRegex(ValueError, "Remote asset digest"):
+            publisher.verify_asset({"name": files[0].name, "state": "uploaded", "digest": "sha256:wrong", "size": files[0].stat().st_size}, expected)
+
+    def test_rejects_tampered_package(self):
+        (self.input / "linux" / "Leaf-linux-x64.deb").write_bytes(b"tampered" * 512)
+        with self.assertRaisesRegex(ValueError, "Producer SHA-256 mismatch"):
+            publisher.prepare_assets(self.input, self.output, self.tag)
+
+    def test_rejects_wrong_updater_tag(self):
+        with self.assertRaisesRegex(ValueError, "Native updater tag"):
+            publisher.prepare_assets(self.input, self.output, "v9.9.9-lgg.1")
+
+    def test_existing_tag_must_match_before_publication(self):
+        target = f"refs/tags/{self.tag}"
+        def get(_):
+            return [{"ref": target, "object": {"type": "commit", "sha": "wrong"}}]
+        with self.assertRaisesRegex(ValueError, "not pinned"):
+            publisher.ensure_exact_tag("lgg/leaf", self.tag, "correct", get, lambda *_: self.fail("must not mutate existing tag"))
+
+    def test_create_missing_tag_on_tested_commit(self):
+        target = f"refs/tags/{self.tag}"
+        calls = []
+        def create(*args):
+            calls.append(args)
+            return json.dumps({"ref": target, "object": {"type": "commit", "sha": "correct"}})
+        publisher.ensure_exact_tag("lgg/leaf", self.tag, "correct", lambda _: [], create)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("sha=correct", calls[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
