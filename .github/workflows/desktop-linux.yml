@@ -36,7 +36,7 @@ jobs:
       - name: Build and verify Linux packages
         run: |
           set -euo pipefail
-          tauri build --ci --bundles deb,appimage --config src-tauri/tauri.linux.conf.json
+          tauri build --ci --features custom-protocol --bundles deb,appimage --config src-tauri/tauri.linux.conf.json
           root=src-tauri/target/release/bundle
           mkdir release-assets
           deb=("$root"/deb/*.deb)

@@ -59,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           # Uses ad-hoc Apple signature ("-"), not an identity certificate or notarization.
-          tauri build --ci --target universal-apple-darwin --bundles app,dmg --config src-tauri/tauri.macos.conf.json
+          tauri build --ci --features custom-protocol --target universal-apple-darwin --bundles app,dmg --config src-tauri/tauri.macos.conf.json
           root=src-tauri/target/universal-apple-darwin/release/bundle
           test -d "$root/macos/Leaf.app" || { echo "::error::Missing universal .app"; exit 1; }
           appbin="$root/macos/Leaf.app/Contents/MacOS/leaf-desktop"

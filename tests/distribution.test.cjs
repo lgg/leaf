@@ -34,6 +34,14 @@ test('one entrypoint uses only standard hosted runners and read-only builds', ()
   assert.doesNotMatch(release, /self-hosted/);
 });
 
+test('release builds enable Tauri production protocol instead of embedding development directories', () => {
+  assert.match(read('src-tauri/Cargo.toml'), /custom-protocol = \["tauri\/custom-protocol"\]/);
+  const win = workflow('desktop-windows');
+  assert.match(win, /@\('build','--release','--manifest-path','src-tauri\/Cargo\.toml','--features','custom-protocol'\)/);
+  assert.match(win, /@\('test','--manifest-path','src-tauri\/Cargo\.toml','--features','custom-protocol'\)/);
+  for (const platform of ['desktop-linux', 'desktop-macos']) assert.match(workflow(platform), /tauri build --ci --features custom-protocol/);
+});
+
 test('Windows retains integrity-gated installer, portable and privacy checks', () => {
   const win = workflow('desktop-windows');
   assert.match(win, /Verify compiled EXE contains no private workstation paths/);

@@ -6,6 +6,10 @@ authors = ["Dan (original Leaf)", "lgg (fork)"]
 edition = "2021"
 rust-version = "1.77.2"
 
+[features]
+# Release binaries must not include Tauri's development config directory.
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
