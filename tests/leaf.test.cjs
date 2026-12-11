@@ -2182,3 +2182,27 @@ test('valid-looking workspace with absent revision remains protected and sparse 
   await assert.rejects(store.save(null,'writer:b',sparse,'sparse','2026-12-11T00:01:00Z'),/Invalid workspace snapshot/);
   assert.equal(data.has('writer:b'),false);
 });
+
+
+test('reopening a changed web file refreshes only a clean tab and reconciles late input', async () => {
+  const identity=between('async function findWebHandleOwner(', '// File writes');
+  const open=between('async function openFileWithHandle(', 'function syncTabName()');
+  for(const scenario of ['clean','dirty','late','same']){
+    const original={id:1,handle:{key:'same'},content:'A',dirty:scenario==='dirty',webDiskBytes:new Uint8Array([65])};
+    const bytes=new Uint8Array([scenario==='same'?65:66]);
+    const handle={key:'same',isSameEntry:async other=>other.key==='same',getFile:async()=>({name:'note.md',size:1,arrayBuffer:async()=>bytes.buffer})};
+    const notices=[],calls=[];
+    const api=new Function('tabs','handle','notices','calls','scenario','TextDecoder',
+      "const window={showOpenFilePicker:async()=>[handle]};let webOpenInProgress=false,webSaveInProgress=false;"+
+      "function workspaceNotice(s){notices.push(s)}function switchTab(id){calls.push('switch')}"+
+      "function saveActiveTabState(){calls.push('snapshot');if(scenario==='late'){tabs[0].content='new typing';tabs[0].dirty=true}}"+
+      "function showWebDocument(name,text,handle,tab){calls.push('refresh');if(tab!==tabs[0])throw Error('wrong tab');tab.content=text;return true}"+
+      identity+open+";return openFileWithHandle;"
+    )([original],handle,notices,calls,scenario,TextDecoder);
+    assert.equal(await api(),true);
+    assert.deepEqual(calls,scenario==='clean'?['snapshot','switch','refresh']:['snapshot','switch']);
+    assert.equal(original.content,scenario==='clean'?'B':scenario==='late'?'new typing':'A');
+    assert.equal(original.webDiskBytes[0],scenario==='clean'?66:65);
+    if(scenario==='dirty'||scenario==='late')assert.match(notices[0],/Unsaved edits remain intact/);
+  }
+});
