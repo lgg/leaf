@@ -463,13 +463,13 @@ test('opening an already-open file refreshes clean tabs but preserves dirty edit
 });
 
 test('native close blocks duplicate requests until recovery is flushed and permits retry on failure', async () => {
-  const bridge = fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const bridge = fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8').replace(/\r\n/g, '\n');
   const start = bridge.indexOf('win.onCloseRequested(async event => {');
   const end = bridge.indexOf('});\n  }\n\n  // OS-native drop event',start);
   assert.ok(start >= 0 && end > start);
   const source = bridge.slice(start, end + 2);
   const create = new Function('win','tabs','confirm','saveActiveTabState','flushSession','alert','safeError',
-    'let closing=false,updateApproved=false,restoring=false,startupRestore=null,saveQueue=Promise.resolve();const document={body:{inert:false}}; ' + source + '; return () => closing;');
+    'let closing=false,restoring=false,startupRestore=null,saveQueue=Promise.resolve();const document={body:{inert:false}}; ' + source + '; return () => closing;');
   let callback;
   let discarded = 0;
   let prevented = 0;
@@ -821,12 +821,12 @@ test('desktop startup blocks editing until the recovery session settles and queu
 });
 
 test('close waits for startup and accepted native saves, then snapshots the final document state', async () => {
-  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8').replace(/\r\n/g, '\n');
   const start=bridge.indexOf('win.onCloseRequested(async event => {'),end=bridge.indexOf('});\n  }\n\n  // OS-native drop event',start);
   let onClose,restore,save;const startup=new Promise(ok=>restore=ok),pending=new Promise(ok=>save=ok);
   const order=[],body={inert:false};
   const getClosing=new Function('win','tabs','confirm','saveActiveTabState','flushSession','alert','safeError','document','startupRestore','saveQueue',
-    'let closing=false,updateApproved=false,restoring=true;'+bridge.slice(start,end+2)+';return ()=>closing;')(
+    'let closing=false,restoring=true;'+bridge.slice(start,end+2)+';return ()=>closing;')(
     {onCloseRequested(fn){onClose=fn;return {catch(){}}},destroy:async()=>order.push('destroy')},[{dirty:true}],()=>true,
     ()=>order.push('snapshot'),async()=>order.push('flush'),()=>{},String,{body},startup,pending);
   const result=onClose({preventDefault(){}});
