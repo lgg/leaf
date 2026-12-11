@@ -103,11 +103,10 @@ test('desktop stage creates offline assets without adding web-only service worke
   assert.ok(dist.includes('id="btn-desktop-releases"'));
   assert.ok(!fs.readFileSync(path.join(root, 'editor.html'), 'utf8').includes('id="btn-desktop-releases"'));
 
-  assert.ok(dist.includes("if (!window.__TAURI__) {\nif (!restoreWorkspace())") ||
-    dist.includes("if (!window.__TAURI__) {\n  if (!restoreWorkspace())"));
-  assert.ok(dist.includes("if (!window.__TAURI__) window.addEventListener('pagehide', persistWorkspace)"));
-  assert.ok(dist.includes("if (!window.__TAURI__ && document.visibilityState === 'hidden')"));
-  assert.ok(dist.includes("if (window.__TAURI__) return; // native close handler"));
+  assert.ok(dist.includes("if(!isLeafNativeDesktop()){\n  if (!restoreWorkspace())"));
+  assert.ok(dist.includes("if(typeof isLeafNativeDesktop==='function'&&isLeafNativeDesktop())return false;"));
+  const scripts=source=>[...source.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match=>match[1]);
+  assert.deepEqual(scripts(dist),scripts(fs.readFileSync(path.join(root,'editor.html'),'utf8').replace(/\r\n/g,'\n')), 'desktop staging must not rewrite executable web code');
   // The website keeps the browser persistence path; desktop has separate restoration.
   const web = fs.readFileSync(path.join(root, 'editor.html'), 'utf8');
   assert.ok(web.includes("window.addEventListener('pagehide', persistWorkspace);"));
@@ -244,7 +243,7 @@ test('Windows release binaries are gated against real/embedded host paths', () =
 test('desktop session persists through native commands only and migrates older previews safely', () => {
   const bridge = fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(bridge.includes("invoke('desktop_save_session', {session: snapshot})"));
-  assert.ok(bridge.includes("scheduleWorkspaceSave = function () {\n    scheduleSession();"));
+  assert.ok(bridge.includes("registerNativeWorkspaceScheduler(scheduleSession);"));
   assert.ok(!bridge.includes('browserSchedule()'));
   assert.ok(bridge.includes('typeof restoreWorkspace === \'function\' && restoreWorkspace()'));
   assert.ok(bridge.includes('tab.nativePath = null;'));
@@ -563,7 +562,7 @@ test('a failed desktop restore blocks native session writes and prevents closing
   assert.ok(bridge.includes('if (restoring || sessionRecoveryBlocked) return pendingSession'));
   assert.ok(bridge.includes('if (restoring || sessionRecoveryBlocked) return;'));
   const start = bridge.indexOf('  async function flushSession() {');
-  const end = bridge.indexOf('\n  // Reuse editor change notifications', start);
+  const end = bridge.indexOf('\n  // Register the native storage adapter', start);
   assert.ok(start >= 0 && end > start);
   const code = bridge.slice(start,end);
   const factory = new Function('tabs','saveActiveTabState','clearTimeout','storeSession',
@@ -729,8 +728,9 @@ test('native recovery session saves within two seconds even during continuous ty
 
 test('desktop never writes browser recovery copies and retains legacy conflict backups', () => {
   const bridge = fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
-  assert.ok(bridge.includes('persistWorkspace = function () {};'));
-  assert.ok(bridge.includes('refreshRecoveryControl = function () {'));
+  assert.ok(!bridge.includes('persistWorkspace = function'));
+  assert.ok(!bridge.includes('refreshRecoveryControl = function'));
+  assert.ok(bridge.includes('registerNativeWorkspaceScheduler(scheduleSession)'));
   assert.ok(bridge.includes('event.stopImmediatePropagation();'));
   assert.ok(bridge.includes('const backupCopies = typeof availableWorkspaceRecoveries'));
   assert.ok(bridge.includes("nativePath: null, nativeRev: null, nativeEol: 'lf'"));
@@ -1051,4 +1051,24 @@ test('native recovery snapshots retain unbound and dirty drafts but not duplicat
   assert.equal(result.tabs[1].draft,'unwritten text');
   assert.equal(result.tabs[2].draft,'unsaved edit');
   assert.equal(result.tabs[2].dirty,true);
+});
+
+test('native recovery queue coalesces slow writes and retries a newer snapshot after a failed write', async () => {
+  const source=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=source.indexOf('  function createLatestSessionWriter(');
+  const end=source.indexOf('  const submitSession=',start);
+  const make=new Function(source.slice(start,end)+';return createLatestSessionWriter;')();
+  const writes=[], pending=[];
+  const submit=make(snapshot=>new Promise((resolve,reject)=>{writes.push(snapshot);pending.push({resolve,reject});}));
+  const first=submit('one');await Promise.resolve();
+  const two=submit('two'),three=submit('three');
+  assert.equal(first,two);assert.equal(two,three);
+  assert.deepEqual(writes,['one']);
+  pending.shift().resolve();await Promise.resolve();
+  assert.deepEqual(writes,['one','three']);
+  pending.shift().reject(Error('disk error'));await assert.rejects(three,/disk error/);
+  const four=submit('four');await Promise.resolve();const five=submit('five');
+  pending.shift().reject(Error('temporary disk error'));await Promise.resolve();
+  assert.deepEqual(writes,['one','three','four','five']);
+  pending.shift().resolve();await Promise.all([four,five]);
 });

@@ -30,39 +30,23 @@ html = html.replace('</head>',
   'body[data-leaf-desktop="true"]:not([data-leaf-platform="windows"]) #about-desktop-update-slot,' +
   'body[data-leaf-desktop="true"]:not([data-leaf-platform="windows"]) #desktop-update-notice { display:none !important; }</style>\n</head>');
 
-// Desktop must NEVER mirror private on-disk document content to WebView localStorage.
-// Browser/PWA retain their original storage behavior because editor.html is untouched.
-const webInit = "if (!restoreWorkspace()) {\n  const backups = availableWorkspaceRecoveries();\n  if (!backups.length || !restoreWorkspace(backups[0].raw)) restoreAutosave();\n}\npersistWorkspace();";
-if (!html.includes(webInit)) throw new Error('Browser workspace initialization changed; re-audit native isolation.');
-html = html.replace(webInit, "if (!window.__TAURI__) {\n" + webInit + "\n}");
-html = html.replace(
-  "window.addEventListener('pagehide', persistWorkspace);",
-  "if (!window.__TAURI__) window.addEventListener('pagehide', persistWorkspace);"
-);
-html = html.replace(
-  "if (document.visibilityState === 'hidden') persistWorkspace();",
-  "if (!window.__TAURI__ && document.visibilityState === 'hidden') persistWorkspace();"
-);
-html = html.replace(
-  "window.addEventListener('storage', event => {",
-  "window.addEventListener('storage', event => {\n  if (window.__TAURI__) return;"
-);
-html = html.replace(
-  "window.addEventListener('beforeunload', e => {",
-  "window.addEventListener('beforeunload', e => {\n  if (window.__TAURI__) return; // native close handler persists session and prompts"
-);
+function fillSlot(marker, content) {
+  const first=html.indexOf(marker);
+  if(first<0||html.indexOf(marker,first+marker.length)>=0)throw new Error('Missing or duplicated desktop slot: '+marker);
+  html=html.slice(0,first)+content+html.slice(first+marker.length);
+}
 
 // The title bar exists only in the packaged desktop HTML, so web/PWA stays unmodified.
 if (!html.includes('<div id="header">') || !html.includes('</head>')) {
   throw new Error('Native titlebar injection anchors are unavailable.');
 }
-html = html.replace('<div id="header">', "<div id=\"desktop-titlebar\" role=\"toolbar\" aria-label=\"Leaf window controls\">\n  <div id=\"desktop-titlebar-drag\" data-tauri-drag-region aria-label=\"Drag Leaf window\">\n    <img data-tauri-drag-region class=\"desktop-titlebar-icon\" src=\"./leaf-icon-192.png\" alt=\"\" draggable=\"false\">\n    <span data-tauri-drag-region class=\"desktop-titlebar-name\">Leaf</span>\n  </div>\n  <div class=\"desktop-window-actions\" aria-label=\"Window actions\">\n    <button id=\"desktop-window-minimize\" class=\"desktop-window-button\" type=\"button\" title=\"Minimize\" aria-label=\"Minimize\">\n      <svg aria-hidden=\"true\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\"><path d=\"M3 12.5h10\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.25\" stroke-linecap=\"round\"/></svg>\n    </button>\n    <button id=\"desktop-window-maximize\" class=\"desktop-window-button\" type=\"button\" title=\"Maximize\" aria-label=\"Maximize\">\n      <svg aria-hidden=\"true\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\"><rect x=\"3.25\" y=\"3.25\" width=\"9.5\" height=\"9.5\" rx=\"0.4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.25\"/></svg>\n    </button>\n    <button id=\"desktop-window-close\" class=\"desktop-window-button desktop-window-close\" type=\"button\" title=\"Close\" aria-label=\"Close\">\n      <svg aria-hidden=\"true\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\"><path d=\"M4 4l8 8M12 4l-8 8\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.3\" stroke-linecap=\"round\"/></svg>\n    </button>\n  </div>\n</div>" + '\n<div id="header">');
+fillSlot('<!-- leaf:desktop-titlebar -->', "<div id=\"desktop-titlebar\" role=\"toolbar\" aria-label=\"Leaf window controls\">\n  <div id=\"desktop-titlebar-drag\" data-tauri-drag-region aria-label=\"Drag Leaf window\">\n    <img data-tauri-drag-region class=\"desktop-titlebar-icon\" src=\"./leaf-icon-192.png\" alt=\"\" draggable=\"false\">\n    <span data-tauri-drag-region class=\"desktop-titlebar-name\">Leaf</span>\n  </div>\n  <div class=\"desktop-window-actions\" aria-label=\"Window actions\">\n    <button id=\"desktop-window-minimize\" class=\"desktop-window-button\" type=\"button\" title=\"Minimize\" aria-label=\"Minimize\">\n      <svg aria-hidden=\"true\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\"><path d=\"M3 12.5h10\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.25\" stroke-linecap=\"round\"/></svg>\n    </button>\n    <button id=\"desktop-window-maximize\" class=\"desktop-window-button\" type=\"button\" title=\"Maximize\" aria-label=\"Maximize\">\n      <svg aria-hidden=\"true\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\"><rect x=\"3.25\" y=\"3.25\" width=\"9.5\" height=\"9.5\" rx=\"0.4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.25\"/></svg>\n    </button>\n    <button id=\"desktop-window-close\" class=\"desktop-window-button desktop-window-close\" type=\"button\" title=\"Close\" aria-label=\"Close\">\n      <svg aria-hidden=\"true\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\"><path d=\"M4 4l8 8M12 4l-8 8\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.3\" stroke-linecap=\"round\"/></svg>\n    </button>\n  </div>\n</div>");
 html = html.replace('</head>', '<link rel="stylesheet" href="./desktop-titlebar.css">\n</head>');
 html = html.replace('</body>', '<script src="./desktop-bridge.js"></script>\n<script src="./desktop-titlebar.js"></script>\n</body>');
-html = html.replace('href="https://github.com/lgg/leaf/releases"', 'id="btn-desktop-releases" href="https://github.com/lgg/leaf/releases"');
-const aboutUpdateSlot = '<div id="about-desktop-update-slot"></div>';
+fillSlot('<a href="https://github.com/lgg/leaf/releases" target="_blank" rel="noopener noreferrer">Windows releases</a>', '<a id="btn-desktop-releases" href="https://github.com/lgg/leaf/releases" target="_blank" rel="noopener noreferrer">Windows releases</a>');
+const aboutUpdateSlot = '<!-- leaf:desktop-updater --><div id="about-desktop-update-slot"></div>';
 if (!html.includes(aboutUpdateSlot)) throw new Error('Desktop About settings slot not found.');
-html = html.replace(aboutUpdateSlot,
+fillSlot(aboutUpdateSlot,
   '<div id="about-desktop-update-slot"><h4 class="settings-mini-heading settings-mini-divider">Windows updates</h4>' +
   '<p id="desktop-update-status" role="status" style="font-size:11px;"></p>' +
   '<button id="btn-desktop-check-updates" type="button" title="Check official GitHub releases">check updates</button>' +
@@ -72,16 +56,16 @@ html = html.replace(aboutUpdateSlot,
 );
 if (!html.includes('btn-desktop-check-updates')) throw new Error('Desktop updater UI injection point not found.');
 
-html = html.replace(
-  '<div id="header">',
+fillSlot(
+  '<!-- leaf:desktop-notice -->',
   '<aside id="desktop-update-notice" role="status" hidden><span id="desktop-update-notice-text"></span>' +
   '<button id="desktop-update-open" type="button">review update</button>' +
-  '<button id="desktop-update-dismiss" type="button" aria-label="Dismiss update notice">×</button></aside><div id="header">'
+  '<button id="desktop-update-dismiss" type="button" aria-label="Dismiss update notice">×</button></aside>'
 );
 html = html.replace('</head>', '<link rel="stylesheet" href="./desktop-updater.css">\n</head>');
-html = html.replace(
-  '<button id="btn-save" title="Save file (Ctrl+S)">',
-  '<button id="btn-desktop-save-as" title="Save as a new file (Ctrl+Shift+S)">save as</button>\n    <button id="btn-save" title="Save file (Ctrl+S)">'
+fillSlot(
+  '<!-- leaf:desktop-save-as -->',
+  '<button id="btn-desktop-save-as" title="Save as a new file (Ctrl+Shift+S)">save as</button>'
 );
 if (!html.includes('btn-desktop-save-as')) throw new Error('Desktop Save As injection point not found.');
 fs.writeFileSync(path.join(out, 'index.html'), html);

@@ -68,12 +68,28 @@
       }))
     };
   }
+  function createLatestSessionWriter(write) {
+    let running=null, latest=null;
+    return function submit(snapshot) {
+      latest=snapshot;
+      if(!running){
+        running=Promise.resolve().then(async()=>{
+          try {
+            while(latest!==null){
+              const next=latest;latest=null;
+              try {await write(next);}
+              catch(error){if(latest===null)throw error;}
+            }
+          } finally {running=null;}
+        });
+      }
+      return running;
+    };
+  }
+  const submitSession=createLatestSessionWriter(snapshot=>invoke('desktop_save_session', {session: snapshot}));
   function storeSession() {
     if (restoring || sessionRecoveryBlocked) return pendingSession;
-    const snapshot = sessionSnapshot();
-    pendingSession = pendingSession.catch(() => {}).then(() =>
-      invoke('desktop_save_session', {session: snapshot})
-    );
+    pendingSession=submitSession(sessionSnapshot());
     pendingSession.catch(err => workspaceNotice('Native session recovery failed: ' + safeError(err)));
     return pendingSession;
   }
@@ -104,19 +120,8 @@
     await storeSession();
   }
 
-  // Reuse editor change notifications but persist desktop tabs ONLY through
-  // the Tauri app-data session. Browser storage would duplicate private files.
-  scheduleWorkspaceSave = function () {
-    scheduleSession();
-  };
-  // Desktop drafts live in the native Rust recovery session. Prevent the
-  // shared browser editor's pagehide/visibility handlers from duplicating
-  // private file bodies into WebView localStorage.
-  persistWorkspace = function () {};
-  refreshRecoveryControl = function () {
-    const row = document.getElementById('workspace-recovery-row');
-    if (row) row.hidden = true;
-  };
+  // Register the native storage adapter before session recovery begins.
+  registerNativeWorkspaceScheduler(scheduleSession);
   const legacyRecoveryButton = document.getElementById('btn-recover-workspace');
   if (legacyRecoveryButton) legacyRecoveryButton.addEventListener('click', event => {
     event.preventDefault();

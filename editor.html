@@ -1449,11 +1449,14 @@
 </head>
 <body data-theme="parchment" class="crt-on">
 
+<!-- leaf:desktop-titlebar -->
+<!-- leaf:desktop-notice -->
 <div id="header"><div id="toolbar">
   <div class="tool-group">
     <input id="filename-input" type="text" value="untitled.txt" spellcheck="false" title="Filename" />
   </div>
   <div class="tool-group">
+    <!-- leaf:desktop-save-as -->
     <button id="btn-save" title="Save file (Ctrl+S)">⬇ save</button>
     <button id="btn-export-all" title="Download all open editable documents as Markdown ZIP">⇩ all .md</button>
     <button id="btn-open" type="button" title="Choose Markdown or text file">⬆ choose file</button>
@@ -1789,7 +1792,7 @@
       </div>
       <p class="settings-about-repo">Fork maintained by <a href="https://github.com/lgg" target="_blank" rel="noopener noreferrer">lgg</a> · <a href="https://github.com/lgg/leaf" target="_blank" rel="noopener noreferrer">lgg/leaf</a></p>
       <p class="settings-about-repo">Original Leaf by Dan · <a href="https://github.com/uncle-jasper/leaf" target="_blank" rel="noopener noreferrer">uncle-jasper/leaf</a> · <a class="settings-about-coffee" href="https://buymeacoffee.com/dandanmian" target="_blank" rel="noopener noreferrer">buy Dan a coffee</a></p>
-      <div id="about-desktop-update-slot"></div>
+      <!-- leaf:desktop-updater --><div id="about-desktop-update-slot"></div>
       <div class="settings-row settings-about-preference">
         <input id="chk-about-show-startup" type="checkbox">
         <label for="chk-about-show-startup">Show welcome window when Leaf starts</label>
@@ -4665,6 +4668,11 @@ const workspaceWriterId = (typeof crypto !== 'undefined' && crypto.randomUUID)
   ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
 const workspaceConflictKey = WORKSPACE_CONFLICT_PREFIX + workspaceWriterId;
 let workspaceSaveTimer = null;
+let nativeWorkspaceScheduler = null;
+function registerNativeWorkspaceScheduler(schedule){
+  if(!isLeafNativeDesktop() || typeof schedule!=='function' || nativeWorkspaceScheduler)throw new Error('Invalid desktop workspace registration');
+  nativeWorkspaceScheduler=schedule;
+}
 let workspaceFirstEditAt = 0;
 let workspaceLastPayload = null;
 let workspaceLastRaw = null;
@@ -4692,6 +4700,7 @@ function workspaceNotice(message) {
 }
 
 function persistWorkspace() {
+  if(typeof isLeafNativeDesktop==='function'&&isLeafNativeDesktop())return false;
   clearTimeout(workspaceSaveTimer);
   workspaceSaveTimer = null;
   workspaceFirstEditAt = 0;
@@ -4753,6 +4762,10 @@ function persistWorkspace() {
 }
 
 function scheduleWorkspaceSave() {
+  if(typeof isLeafNativeDesktop==='function'&&isLeafNativeDesktop()){
+    if(nativeWorkspaceScheduler)nativeWorkspaceScheduler();
+    return;
+  }
   // Each text change schedules a save, without serializing or writing per keypress.
   // A long uninterrupted typing session is flushed at least every 2 seconds.
   const now = Date.now();
@@ -4763,6 +4776,7 @@ function scheduleWorkspaceSave() {
 }
 
 window.addEventListener('storage', event => {
+  if(typeof isLeafNativeDesktop==='function'&&isLeafNativeDesktop())return;
   if (event.key === WORKSPACE_KEY && event.newValue !== workspaceLastRaw) {
     workspaceConflictMode = true;
     // Preserve our own full workspace immediately in the conflict recovery key.
@@ -4848,6 +4862,7 @@ function availableWorkspaceRecoveries() {
 
 function refreshRecoveryControl() {
   const container = document.getElementById('workspace-recovery-row');
+  if(typeof isLeafNativeDesktop==='function'&&isLeafNativeDesktop()){container.hidden=true;return;}
   const recoveries = availableWorkspaceRecoveries();
   container.hidden = recoveries.length === 0;
   if (recoveries.length) {
@@ -4858,6 +4873,7 @@ function refreshRecoveryControl() {
 }
 
 document.getElementById('btn-recover-workspace').addEventListener('click', () => {
+  if(typeof isLeafNativeDesktop==='function'&&isLeafNativeDesktop())return;
   const backup = availableWorkspaceRecoveries()[0];
   if (!backup) {
     alert('There are no separate recovery copies in this browser.');
@@ -4961,7 +4977,8 @@ function restoreAutosave() {
 }
 
 window.addEventListener('beforeunload', e => {
-  // All tabs are recoverable, but still warn when files have unsaved changes.
+  if(isLeafNativeDesktop())return;
+  // Warn when files have unsaved changes, but still warn when files have unsaved changes.
   saveActiveTabState();
   if (tabs.some(tab => tab.dirty)) {
     const filename = document.getElementById('filename-input').value || 'untitled';
@@ -4982,11 +4999,13 @@ applyStatusBarVisibility();
 applyPlaceholderVisibility();
 updateStats();
 renderTabs();
-if (!restoreWorkspace()) {
-  const backups = availableWorkspaceRecoveries();
-  if (!backups.length || !restoreWorkspace(backups[0].raw)) restoreAutosave();
+if(!isLeafNativeDesktop()){
+  if (!restoreWorkspace()) {
+    const backups = availableWorkspaceRecoveries();
+    if (!backups.length || !restoreWorkspace(backups[0].raw)) restoreAutosave();
+  }
+  persistWorkspace();
 }
-persistWorkspace();
 // Restore the writing lock only after document identities and Split View
 // are initialized. Legacy records without tabId can now use the active tab.
 checkJustWrite();
