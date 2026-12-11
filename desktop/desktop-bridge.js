@@ -423,7 +423,7 @@
     let readyPending=false;
     try {
       const data = await invoke('desktop_restore');
-      if (!(data.tabs && data.tabs.length) && !(data.launchFiles || []).length) {
+      if (!(data.tabs && data.tabs.length)) {
         const primaryRestored=typeof restoreWorkspace==='function'&&restoreWorkspace();
         // One-time migration from older desktop previews that used browser storage.
         // These copies are UNBOUND drafts; never assume a path from the browser.
@@ -523,8 +523,11 @@
       if (!sessionRecoveryBlocked) scheduleSession();
     }
     if(readyPending&&!sessionRecoveryBlocked){
-      try{await invoke('desktop_confirm_update_ready');}
-      catch(_){workspaceNotice('Update startup could not be confirmed. The previous executable is retained for recovery.');}
+      try{
+        // A restored workspace is not ready until its recovery snapshot is durable.
+        await flushSession();
+        await invoke('desktop_confirm_update_ready');
+      }catch(_){workspaceNotice('Update startup could not be confirmed. The previous executable is retained for recovery.');}
     }
   }
 
