@@ -50,8 +50,9 @@ pub(crate) struct UpdaterState {
 fn checked_tag(tag: &str) -> bool {
     let Some(rest) = tag.strip_prefix('v') else { return false; };
     let Some((version, rc)) = rest.split_once("-lgg.") else { return false; };
-    let digits: Vec<_> = version.split('.').collect();
-    if digits.len() != 3 || digits.iter().any(|x| x.is_empty() || !x.bytes().all(|c| c.is_ascii_digit())) {
+    let numeric = |part: &str| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()) && part.parse::<i64>().is_ok();
+    let mut digits = version.split('.');
+    if (0..3).any(|_| !digits.next().is_some_and(numeric)) || digits.next().is_some() {
         return false;
     }
     let (fork, candidate) = match rc.split_once("-windows-rc.") {
@@ -59,8 +60,7 @@ fn checked_tag(tag: &str) -> bool {
         Some(_) => return false,
         None => (rc,""),
     };
-    !fork.is_empty() && fork.bytes().all(|c| c.is_ascii_digit()) &&
-        (candidate.is_empty() || candidate.bytes().all(|c| c.is_ascii_digit()))
+    numeric(fork) && (candidate.is_empty() || numeric(candidate))
 }
 fn mode() -> Result<&'static str,String> {
     let exe = std::env::current_exe().map_err(|_| "Cannot locate running Leaf executable.")?;
@@ -103,7 +103,7 @@ fn invoke_helper(app: &tauri::AppHandle, arguments: &[String]) -> Result<String,
             .creation_flags(CREATE_NO_WINDOW)
             .output().map_err(|_| "Cannot start built-in Windows update service.")?;
         if !output.status.success() { return Err("GitHub update check/download failed. Check connection, storage, or GitHub availability.".into()); }
-        if output.stdout.len() > 16384 { return Err("Update metadata exceeded its limit.".into()); }
+        if output.stdout.len() > 65536 { return Err("Update metadata exceeded its limit.".into()); }
         String::from_utf8(output.stdout).map_err(|_| "Invalid update helper response.".into())
     }
 }
@@ -121,7 +121,7 @@ fn check(app: &tauri::AppHandle) -> Result<Option<UpdateInfo>,String> {
     let update: Option<UpdateInfo> = serde_json::from_str(text.trim()).map_err(|_| "GitHub release response is invalid.")?;
     if let Some(ref info) = update {
         if !checked_tag(&info.tag) || info.current_tag != CURRENT_TAG || info.mode != app_mode
-            || !info.release_url.starts_with("https://github.com/lgg/leaf/releases/tag/")
+            || info.release_url != format!("https://github.com/lgg/leaf/releases/tag/{}", info.tag)
             || info.bytes < 1024 || info.bytes > 104857600 {
             return Err("GitHub release metadata failed validation.".into());
         }
@@ -232,7 +232,7 @@ mod tests {
     fn updater_rejects_untrusted_versions() {
         assert!(checked_tag("v1.10.3-lgg.1-windows-rc.1"));
         assert!(checked_tag("v2.0.0-lgg.4"));
-        for bad in ["http://github.com/","v2.0.0-lgg.1/evil","1.10.3","v1.0-lgg.1","v1.2.3-lgg.1-windows-rc.bad","v1.2.3-lgg.1-windows-rc."] {
+        for bad in ["http://github.com/","v2.0.0-lgg.1/evil","1.10.3","v1.0-lgg.1","v1.2.3-lgg.1-windows-rc.bad","v1.2.3-lgg.1-windows-rc.","v999999999999999999999999999.0.0-lgg.1","v1.0.0-lgg.1-windows-rc.999999999999999999999999999"] {
             assert!(!checked_tag(bad),"{bad}");
         }
     }
