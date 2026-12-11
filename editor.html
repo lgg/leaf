@@ -1951,7 +1951,7 @@ function scheduleJustWriteExpiry(){
     if(!justWriteActive)return;
     if(Date.now()>=justWriteUntil)deactivateJustWrite(null,false);
     else scheduleJustWriteExpiry();
-  },Math.max(0,Math.min(2000,justWriteUntil-Date.now())));
+  },Math.max(0,justWriteUntil-Date.now()));
 }
 
 function activateJustWrite() {
@@ -1986,8 +1986,7 @@ function deactivateJustWrite(msg, force) {
   });
   if (msg && document.getElementById('chk-welcome').checked) {
     if (force) {
-      // Interrupt any in-progress status message so the release always shows
-      statusMsgBusy = false;
+      cancelStatusMessage();
       const el = document.getElementById('welcome-msg');
       el.style.opacity = '0';
     }
@@ -2037,42 +2036,36 @@ function checkJustWriteRelease(words) {
 
 // ── Status bar typewriter ────────────────────────────────
 let statusMsgBusy = false;
-
+let statusMessageGeneration = 0;
+const statusMessageTimers = new Set();
+function cancelStatusMessage(){
+  statusMessageGeneration++;
+  for(const timer of statusMessageTimers)clearTimeout(timer);
+  statusMessageTimers.clear();
+  statusMsgBusy=false;
+}
 function typeStatusMessage(text) {
   if (statusMsgBusy) return;
   statusMsgBusy = true;
-
-  const msg     = document.getElementById('welcome-msg');
-  const readEl  = document.getElementById('read-time');
-  let i = 0;
-
-  // Fade out reading time quickly before message appears
+  const generation=++statusMessageGeneration;
+  const msg=document.getElementById('welcome-msg');
+  const readEl=document.getElementById('read-time');
+  let i=0;
+  function later(fn,ms){
+    const timer=setTimeout(()=>{statusMessageTimers.delete(timer);if(generation===statusMessageGeneration)fn();},ms);
+    statusMessageTimers.add(timer);
+  }
   readEl.classList.add('hidden');
-
-  setTimeout(() => {
-    msg.style.opacity = '1';
-    msg.textContent   = '';
-
-    const typeTimer = setInterval(() => {
-      msg.textContent = text.substring(0, ++i);
-      if (i >= text.length) {
-        clearInterval(typeTimer);
-        setTimeout(() => {
-          msg.style.opacity = '0';
-          setTimeout(() => {
-            statusMsgBusy = false;
-            // Fade reading time back in only if it's enabled and has content
-            if (document.getElementById('chk-show-readtime').checked && readEl.textContent !== '') {
-              readEl.classList.remove('hidden');
-            }
-          }, 500);
-        }, 1200);
-      }
-    }, 45);
-  }, 150); // small delay to let reading time fade out first
+  function type(){
+    msg.textContent=text.substring(0,++i);
+    if(i<text.length){later(type,45);return;}
+    later(()=>{msg.style.opacity='0';later(()=>{
+      statusMsgBusy=false;
+      if(document.getElementById('chk-show-readtime').checked&&readEl.textContent!=='')readEl.classList.remove('hidden');
+    },500);},1200);
+  }
+  later(()=>{msg.style.opacity='1';msg.textContent='';type();},150);
 }
-
-
 
 const editor  = document.getElementById('editor');
 const preview = document.getElementById('preview');
@@ -2085,55 +2078,73 @@ let focusHintTimer  = null;
 let smartPunctEnabled = false;
 
 // ── Markdown parser (preview pane only) ──────────────────
-// Escaping rendered attributes is critical in a desktop WebView with native commands.
-// Markdown source is already HTML-escaped before the following replacements.
+// Parse raw source into blocks and inline tokens; never format generated HTML.
 function markdownAttr(value) {
-  return String(value).replace(/"/g,'&quot;').replace(/'/g,'&#39;')
-    .replace(/[\u0000-\u001f]/g,'');
+  return markdownEscape(value).replace(/"/g,'&quot;').replace(/'/g,'&#39;').replace(/[\u0000-\u001f]/g,'');
+}
+function markdownEscape(value) {
+  return String(value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
 function markdownTarget(value, image) {
   const target = String(value).trim();
-  // Never strip controls *after* the scheme check: "java\\nscript:"
-  // would otherwise become an executable "javascript:" URL in HTML.
   if (/[\u0000-\u001f\u007f]/.test(target)) return '#';
   const scheme = target.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
-  if (scheme && !['https','http', ...(image ? [] : ['mailto'])].includes(scheme[1].toLowerCase())) {
-    return '#';
-  }
+  if (scheme && !['https','http', ...(image ? [] : ['mailto'])].includes(scheme[1].toLowerCase())) return '#';
   return markdownAttr(target);
 }
-
+function markdownInline(source, depth=0, allowLinks=true) {
+  if(depth>=8)return markdownEscape(source);
+  const token=/\\(?<escaped>[\\\x60*_{}\[\]()#+.!~>-])|(?<ticks>\x60+)(?<code>[\s\S]*?)\k<ticks>|(?<image>!?)\[(?<label>[^\]\n]*)\]\((?<target>(?:[^()]|\([^()]*\))*?)\)|(?<marker>\*\*\*|\*\*|__|~~|\*|_)(?<formatted>[^\n]+?)\k<marker>/g;
+  let output='', cursor=0;
+  for(const match of source.matchAll(token)){
+    output+=markdownEscape(source.slice(cursor,match.index));
+    cursor=match.index+match[0].length;
+    const g=match.groups;
+    if(g.escaped!==undefined){output+=markdownEscape(g.escaped);continue;}
+    if(g.ticks!==undefined){output+='<code>'+markdownEscape(g.code)+'</code>';continue;}
+    if(g.image!==undefined){
+      if(!allowLinks){output+=markdownEscape(match[0]);continue;}
+      if(g.image==='!')output+='<img alt="'+markdownAttr(g.label)+'" src="'+markdownTarget(g.target,true)+'" style="max-width:100%">';
+      else output+='<a href="'+markdownTarget(g.target,false)+'" target="_blank" rel="noopener noreferrer">'+markdownInline(g.label,depth+1,false)+'</a>';
+      continue;
+    }
+    const tags=g.marker==='***'?['<strong><em>','</em></strong>']:
+      g.marker==='**'||g.marker==='__'?['<strong>','</strong>']:
+      g.marker==='~~'?['<del>','</del>']:['<em>','</em>'];
+    output+=tags[0]+markdownInline(g.formatted,depth+1,allowLinks)+tags[1];
+  }
+  return output+markdownEscape(source.slice(cursor));
+}
 function parseMarkdown(md) {
-  let html = md
-    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
-    .replace(/```([\s\S]*?)```/g, (_,c) => `<pre><code>${c.trim()}</code></pre>`)
-    .replace(/^#{6} (.+)$/gm,'<h6>$1</h6>')
-    .replace(/^#{5} (.+)$/gm,'<h5>$1</h5>')
-    .replace(/^#{4} (.+)$/gm,'<h4>$1</h4>')
-    .replace(/^#{3} (.+)$/gm,'<h3>$1</h3>')
-    .replace(/^#{2} (.+)$/gm,'<h2>$1</h2>')
-    .replace(/^#{1} (.+)$/gm,'<h1>$1</h1>')
-    .replace(/^[-*_]{3,}$/gm,'<hr>')
-    .replace(/^&gt; (.+)$/gm,'<blockquote>$1</blockquote>')
-    .replace(/\*\*\*(.+?)\*\*\*/g,'<strong><em>$1</em></strong>')
-    .replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')
-    .replace(/\*(.+?)\*/g,'<em>$1</em>')
-    .replace(/_(.+?)_/g,'<em>$1</em>')
-    .replace(/~~(.+?)~~/g,'<del>$1</del>')
-    .replace(/`([^`]+)`/g,'<code>$1</code>')
-    .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_,alt,url) =>
-      '<img alt="' + markdownAttr(alt) + '" src="' + markdownTarget(url,true) + '" style="max-width:100%">')
-    .replace(/\[([^\]]*)\]\(([^)]+)\)/g, (_,label,url) =>
-      '<a href="' + markdownTarget(url,false) + '" target="_blank" rel="noopener noreferrer">' + label + '</a>')
-    .replace(/^[-*] (.+)$/gm,'<uli>$1</uli>')
-    .replace(/^\d+\. (.+)$/gm,'<oli>$1</oli>')
-    .replace(/(<uli>[\s\S]*?<\/uli>\n?)+/g, m => '<ul>' + m.replace(/<\/?uli>/g, t => t.includes('/') ? '</li>' : '<li>') + '</ul>')
-    .replace(/(<oli>[\s\S]*?<\/oli>\n?)+/g, m => '<ol>' + m.replace(/<\/?oli>/g, t => t.includes('/') ? '</li>' : '<li>') + '</ol>')
-    .replace(/\n\n+/g,'\n\n')
-    .split(/\n\n/)
-    .map(b => /^<(h[1-6]|ul|ol|blockquote|pre|hr)/.test(b.trim()) ? b : `<p>${b.trim()}</p>`)
-    .join('\n');
-  return html;
+  const lines=String(md).replace(/\r\n?/g,'\n').split('\n');
+  const blocks=[];
+  let paragraph=[], list=null, quote=[];
+  function flushParagraph(){if(paragraph.length){blocks.push('<p>'+markdownInline(paragraph.join('\n'))+'</p>');paragraph=[];}}
+  function flushList(){if(list){blocks.push('<'+list.tag+'>'+list.items.map(item=>'<li>'+markdownInline(item)+'</li>').join('')+'</'+list.tag+'>');list=null;}}
+  function flushQuote(){if(quote.length){blocks.push('<blockquote>'+markdownInline(quote.join('\n'))+'</blockquote>');quote=[];}}
+  function flush(){flushParagraph();flushList();flushQuote();}
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i], fence=line.match(/^ {0,3}(\x60{3,}|~{3,})(.*)$/);
+    if(fence){
+      flush();const body=[];const marker=fence[1][0],length=fence[1].length;
+      while(i+1<lines.length){
+        const next=lines[++i], close=next.match(/^ {0,3}(\x60{3,}|~{3,})\s*$/);
+        if(close&&close[1][0]===marker&&close[1].length>=length)break;
+        body.push(next);
+      }
+      blocks.push('<pre><code>'+markdownEscape(body.join('\n'))+'</code></pre>');continue;
+    }
+    if(!line.trim()){flush();continue;}
+    const heading=line.match(/^(#{1,6}) (.*)$/);
+    if(heading){flush();const level=heading[1].length;blocks.push('<h'+level+'>'+markdownInline(heading[2])+'</h'+level+'>');continue;}
+    if(/^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)){flush();blocks.push('<hr>');continue;}
+    const quoted=line.match(/^> ?(.*)$/);
+    if(quoted){flushParagraph();flushList();quote.push(quoted[1]);continue;}
+    const item=line.match(/^\s*(?:([-*+])|(\d+)\.) (.*)$/);
+    if(item){flushParagraph();flushQuote();const tag=item[2]?'ol':'ul';if(list&&list.tag!==tag)flushList();if(!list)list={tag,items:[]};list.items.push(item[3]);continue;}
+    flushList();flushQuote();paragraph.push(line);
+  }
+  flush();return blocks.join('\n');
 }
 
 function renderPreview() { preview.innerHTML = parseMarkdown(editor.value); }
@@ -3838,7 +3849,7 @@ function loadSettings() {
       document.getElementById('chk-about-dont-show').checked = !aboutStartup.checked;
       return;
     }
-    // Version check — clear custom color overrides so updated themes apply cleanly
+    // Migrate the settings schema without changing saved preferences.
     const parsed = JSON.parse(raw);
     if (!parsed.version || parsed.version < 2) {
       parsed.version = 2;
@@ -4916,8 +4927,10 @@ function markClean() {
 
 // Debounced saves during typing, plus a synchronous save before the page is discarded.
 window.addEventListener('pagehide', persistWorkspace);
+window.addEventListener('pageshow',()=>{if(justWriteActive)scheduleJustWriteExpiry();});
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') persistWorkspace();
+  else if(justWriteActive)scheduleJustWriteExpiry();
 });
 
 editor.addEventListener('input', noteEditorEdit);

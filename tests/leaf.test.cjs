@@ -2085,3 +2085,12 @@ test('internal keyboard editor integration handles remapping, shortcut capture, 
   assert.equal(saved.enabled,true);assert.equal(saved.hide,true);assert.equal(saved.vertical,'top');assert.equal(saved.horizontal,'left');
   enabled.checked=false;enabled.fire('change');assert.equal(press('KeyT','t').defaultPrevented,false);
 });
+
+test('Markdown tokens preserve literal code and URL destinations', () => {
+  const {parseMarkdown}=markdownSafetyMethods();
+  assert.equal(parseMarkdown('`x_y_z`'),'<p><code>x_y_z</code></p>');
+  assert.equal(parseMarkdown('```\n**literal**\n# heading\n- list\n```'),'<pre><code>**literal**\n# heading\n- list</code></pre>');
+  assert.ok(parseMarkdown('[a](https://example.com/a_b_c)').includes('href="https://example.com/a_b_c"'));
+  assert.ok(parseMarkdown('**bold** and _italic_').includes('<strong>bold</strong> and <em>italic</em>'));
+  assert.ok(parseMarkdown('[a](java\nscript:alert(1))').includes('href="#"'));
+});
