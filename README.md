@@ -14,7 +14,7 @@ Offline-capable in your browser, on mobile, and on Windows, Linux and macOS.
 [![macOS downloads](https://img.shields.io/badge/MACOS-454545?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/lgg/leaf/releases)
 [![Linux downloads](https://img.shields.io/badge/LINUX-454545?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/lgg/leaf/releases)
 
-![Fork version v1.13.6-lgg.1](https://img.shields.io/badge/version-v1.13.6--lgg.1-8b6e4e)
+![Fork version v1.13.7-lgg.1](https://img.shields.io/badge/version-v1.13.7--lgg.1-8b6e4e)
 ![Platform web, PWA, Windows, Linux and macOS](https://img.shields.io/badge/platform-web%20%2F%20PWA%20%2F%20Windows%20%2F%20Linux%20%2F%20macOS-555)
 ![Offline capable](https://img.shields.io/badge/offline-yes-3a6640)
 
@@ -37,7 +37,7 @@ Leaf is a focused, offline-capable Markdown and plain-text editor. It runs as a 
 | Linux x64 | Published prerelease | [GitHub Releases](https://github.com/lgg/leaf/releases) — DEB or AppImage |
 | macOS Intel / Apple Silicon | Automated prerelease target | [GitHub Releases](https://github.com/lgg/leaf/releases) — universal DMG or APP archive (when published) |
 
-The unified v1.13.6 release pipeline builds Windows, Linux and universal macOS on standard GitHub-hosted runners. All six packages must pass automated checks before an unsigned prerelease is published with SHA-256 checksums. [Manual GUI acceptance](https://github.com/lgg/leaf/issues/11) remains separate.
+The unified v1.13.7 release pipeline builds Windows, Linux and universal macOS on standard GitHub-hosted runners. All six packages must pass automated checks before an unsigned prerelease is published with SHA-256 checksums. [Manual GUI acceptance](https://github.com/lgg/leaf/issues/11) remains separate.
 
 - **Windows:** unzip the Portable ZIP and launch `leaf-desktop.exe`, or run the per-user Setup EXE. Microsoft Edge WebView2 Runtime is required.
 - **Linux:** install the DEB with `sudo apt install ./Leaf-linux-x64.deb` on a compatible Debian-based distribution, or use `chmod +x Leaf-linux-x64.AppImage` followed by `./Leaf-linux-x64.AppImage`. A compatible WebKitGTK runtime is required; AppImage launch may also require FUSE support.
@@ -68,7 +68,7 @@ Settings contains **Current document**, **Appearance**, **Status bar**, **Editor
 
 - **Themed frameless titlebar:** desktop-only window frame uses Leaf's selected background/text colors with its app icon and native **minimize**, **maximize/restore**, and **close** controls. Drag the header to move the window, or double-click to toggle maximize. The **Close** button follows the existing unsaved-draft/session-recovery protection. Focus mode hides this caption; Escape restores it. The standalone web editor and PWA retain their original page layout.
 
-Leaf desktop uses the **same editor** with a small, separate Rust/Tauri layer. The web page and PWA **do not load any Tauri scripts, Rust binaries or desktop dependencies**. Desktop builds use the OS WebView (WebView2 on Windows, WebKitGTK on Linux, and WKWebView on the planned macOS edition), not an Electron/Chromium bundle.
+Leaf desktop uses the **same editor** with a small, separate Rust/Tauri layer. The web page and PWA **do not load any Tauri scripts, Rust binaries or desktop dependencies**. Desktop builds use the OS WebView (WebView2 on Windows, WebKitGTK on Linux, and WKWebView on macOS), not an Electron/Chromium bundle.
 
 - **Open** existing `.md` / `.txt` files through the native OS picker; `Ctrl+O` works too.
 - **Save** (`Ctrl+S`) writes **back to the original file** after checking that it has not changed outside Leaf.
@@ -76,7 +76,7 @@ Leaf desktop uses the **same editor** with a small, separate Rust/Tauri layer. T
 - Native saves preserve standard Windows CRLF line endings when the original file used CRLF.
 - An interrupted or failed save retains the unsaved editor text; a disk-conflict warning never silently overwrites external changes.
 - The early-access Windows setup adds a Start menu shortcut and an Apps & features uninstall entry. Default `.md` / `.txt` file associations and Explorer Open with integration are intentionally out of scope; use the native in-app Open dialog or drag and drop.
-- Tabs, order, custom labels and per-document titles persist in local app settings. Unlike the web/PWA, desktop file text is not duplicated into browser localStorage; recovery drafts live in the native session (350 ms debounce, with flush scheduling at least every 2 seconds during continuous typing). On restart, Leaf reads real files again from disk. Unsaved drafts can be recovered explicitly; missing files become recovery drafts that must be saved to a new location.
+- Tabs, order, custom labels and per-document titles persist in local app settings. Unlike the web/PWA, desktop file text is not duplicated into browser localStorage; recovery drafts live in the native session (350 ms debounce, with flush scheduling at least every 2 seconds during continuous typing). On restart, Leaf reads real files again from disk. Unsaved drafts can be recovered explicitly; missing files become recovery drafts that must be saved to a new location. For older browser-storage drafts, free a document tab if needed, then choose **Settings → Document → recover legacy draft**. Recovery creates a separate unsaved copy and retains the original backups.
 - Drag and drop existing Markdown/text files onto the desktop window; only actual OS-dropped paths are authorized. Export all documents as a native ZIP file.
 - **Opt-in Windows updates (portable and installed):** Leaf checks official GitHub Releases, including prereleases, once at startup and on request in Settings → About. New versions show release notes and a download button. Only on separate user approvals does the bundled Windows helper download the official ZIP/Setup, verify SHA-256 and asset size, save recovery drafts, then replace/restart portable Leaf or launch per-user Setup after exiting. No silent downloads or forced installation.
 - Web/email links in Markdown previews open in the OS default application; unsafe link schemes are rejected.
@@ -88,13 +88,13 @@ Leaf desktop uses the **same editor** with a small, separate Rust/Tauri layer. T
 
 Desktop CI runs on GitHub-hosted Windows 2022, Ubuntu 24.04 and macOS 15. The native toolchains and platform dependencies are prepared on disposable hosted machines. GitHub Pages deployment is handled by GitHub.
 
-For manual builds, with Node.js, Rust/Cargo, Microsoft C++ build tools and Windows WebView2 prerequisites already present:
+For manual builds, with Node.js, Rust/Cargo 1.100.1, Microsoft C++ build tools and Windows WebView2 prerequisites already present:
 
 ```powershell
 node --test tests/leaf.test.cjs tests/desktop.test.cjs tests/distribution.test.cjs
 node desktop/stage.cjs
-cargo test --manifest-path src-tauri/Cargo.toml
-cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol
+cargo test --manifest-path src-tauri/Cargo.toml --locked
+cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-protocol --locked
 ```
 
 The Windows executable is produced under the Rust target output (not committed). CI remaps local Rust/Cargo source directories and rejects generated executables that still expose user or runner paths (including UTF-16). The independent strict binary privacy scan must pass on the unmodified compiler output. If a path leaks, repair the build configuration instead of editing the executable. Treat test artifacts as unaccepted previews until the manual Windows GUI checklist is complete. CI uses built-in Windows PowerShell to produce a portable ZIP and a separate unsigned graphical installer compiled with the already-present .NET Framework C# compiler. The installer verifies an embedded SHA-256 fingerprint before copying the app into the user's local application data, adding a Start menu shortcut and registering user-scoped uninstall. Neither new system tools nor an administrative installation are required. NSIS/MSI packaging is intentionally out of scope. The desktop staging directory and generated Windows icon are ignored by Git.
@@ -105,7 +105,7 @@ The unified workflow tests and packages all three platforms, validates exact-bui
 
 - Focused Markdown writing and preview; configurable themes, black mode, fonts and exact positive-integer pixel sizes (from 1px upward), with a separate visually clamped slider from 6–128px.
 - **Document undo/redo:** Ctrl+Z (Cmd+Z on macOS), Ctrl+Y or Ctrl/Cmd+Shift+Z use independent, session-only document histories, including split views. Each history retains up to 128 edits and 1 Mi UTF-16 code units of changed text; exceptionally large edits reset that history.
-- **Native system fonts:** Desktop builds on Windows and Linux, and the prepared macOS implementation, list the font families available from the operating system in both Appearance → Interface typography and Editor → Editor typography. Use `refresh system fonts` after installing fonts. Browser/PWA retains the built-in choices; system font names stay local, and saved choices survive restarts (with a fallback if a font is removed).
+- **Native system fonts:** Desktop builds on Windows and Linux, and macOS, list the font families available from the operating system in both Appearance → Interface typography and Editor → Editor typography. Use `refresh system fonts` after installing fonts. Browser/PWA retains the built-in choices; system font names stay local, and saved choices survive restarts (with a fallback if a font is removed).
 - Styled Choose File button without the native file-picker input showing in the toolbar.
 - Independent persistent focus-mode setting for auto-hiding the whole top bar, with top-edge hover reveal.
 - Five independently toggleable status counters and optional empty-page hint.
@@ -119,7 +119,7 @@ For deeper implementation notes, see [desktop architecture](docs/DESKTOP.md), [s
 
 ## Verification and release policy
 
-Run `node --test tests/leaf.test.cjs tests/desktop.test.cjs tests/distribution.test.cjs` to exercise dependency-free web, desktop and distribution checks. All three desktop CI jobs also run native Rust tests and produce release packages. A successful build does **not** replace manual checks of OS dialogs, disk conflicts, recovery, split views, typography and installer behavior. Unified prereleases require verified artifacts; a stable multi-platform release remains gated on [manual acceptance #11](https://github.com/lgg/leaf/issues/11).
+Run `node --test tests/leaf.test.cjs tests/desktop.test.cjs tests/distribution.test.cjs` to exercise dependency-free web, desktop and distribution checks. All three desktop CI jobs also run locked native Rust tests and produce release packages. The Ubuntu web job runs the shared web regression suite once; Linux retains the desktop and distribution checks, while Windows and macOS retain their platform-specific regression runs. Cargo.lock and native tool versions are pinned. A successful build does **not** replace manual checks of OS dialogs, disk conflicts, recovery, split views, typography and installer behavior. Unified prereleases require verified artifacts; a stable multi-platform release remains gated on [manual acceptance #11](https://github.com/lgg/leaf/issues/11).
 
 ## Credits
 

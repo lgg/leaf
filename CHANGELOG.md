@@ -1,5 +1,12 @@
 # Leaf — fork changelog
 
+## v1.13.7-lgg.1 — Unreleased (Targeted audit follow-up)
+
+- Make legacy browser-storage drafts recoverable explicitly after initial native migration, without replacing current documents or deleting the originals.
+- Retry bounded GitHub release visibility delays while retaining exact-commit and asset-integrity checks.
+- Commit Cargo.lock from the tested release, pin native build tools, require locked Cargo resolution, and avoid duplicate Ubuntu web regression runs.
+- Refresh documentation and regression coverage. Full native matrix and manual GUI acceptance are pending.
+
 ## v1.13.6-lgg.1 — 2026-12-11 (Recovery and reliability hardening)
 
 - Harden native and browser recovery, including transactional IndexedDB persistence, independent conflict journals and legacy migration.
