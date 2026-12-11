@@ -41,9 +41,9 @@ Leaf brings a calm writing experience to your browser, phone and desktop. No acc
 | :--- | :--- |
 | **Web** | [Open in your browser](https://lgg.github.io/leaf/editor.html) — no installation required. |
 | **iOS & Android** | Open [Leaf](https://lgg.github.io/leaf/editor.html) in Safari or Chrome and add it to your Home Screen. |
-| **Windows 10/11** · x64 | [Portable ZIP or per-user Setup EXE](https://github.com/lgg/leaf/releases) |
-| **macOS** · Intel & Apple Silicon | [Universal DMG or APP archive](https://github.com/lgg/leaf/releases) |
-| **Ubuntu / Linux** · x64 | [DEB or AppImage](https://github.com/lgg/leaf/releases) |
+| **Windows 10/11** · x64 | [Portable ZIP](https://github.com/lgg/leaf/releases/download/v1.13.9/Leaf-Windows-10-11-x64-Portable.zip) or [Setup EXE](https://github.com/lgg/leaf/releases/download/v1.13.9/Leaf-Windows-10-11-x64-Setup.exe) |
+| **macOS** · Intel & Apple Silicon | [Universal DMG](https://github.com/lgg/leaf/releases/download/v1.13.9/Leaf-macos-universal.dmg) or [APP archive](https://github.com/lgg/leaf/releases/download/v1.13.9/Leaf-macos-universal-app.tar.gz) |
+| **Ubuntu / Linux** · x64 | [DEB](https://github.com/lgg/leaf/releases/download/v1.13.9/Leaf-linux-x64.deb) or [AppImage](https://github.com/lgg/leaf/releases/download/v1.13.9/Leaf-linux-x64.AppImage) |
 
 ## Simple by design
 
@@ -59,6 +59,6 @@ The browser edition runs as a standalone HTML file and can work offline after it
 
 <div align="center">
 
-Original Leaf by [Dan](https://github.com/uncle-jasper/leaf). Independent fork maintained by [lgg](https://github.com/lgg).
+Maintained by [lgg](https://github.com/lgg), based on the original [Leaf by Dan](https://github.com/uncle-jasper/leaf).
 
 </div>
