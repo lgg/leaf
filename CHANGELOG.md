@@ -1,10 +1,10 @@
 # Leaf — fork changelog
 
-## v1.13.8-lgg.1 — Bounded legacy startup migration
+## v1.13.8-lgg.1 — 2026-12-11 (Bounded legacy startup migration)
 
 - Limit automatic migration to 60 editable legacy documents while retaining the selected tab, preserving the original backups and making deferred documents accessible through explicit recovery.
 - Add boundary regression coverage and synchronize documentation with the verified v1.13.7 prerelease.
-- Publication status is available in [GitHub Releases](https://github.com/lgg/leaf/releases); real-device acceptance is tracked separately in #11.
+- [CI #14](https://github.com/lgg/leaf/actions/runs/48880772963) passed all five jobs and published [v1.13.8-lgg.1](https://github.com/lgg/leaf/releases/tag/v1.13.8-lgg.1) with six packages and SHA256SUMS.txt. Real-device acceptance is tracked separately in #11.
 
 ## v1.13.7-lgg.1 — 2026-12-11 (Targeted audit follow-up)
 

@@ -1,6 +1,6 @@
 # Leaf desktop implementation and release gates
 
-**Fork source version:** v1.13.8-lgg.1. Verified full-matrix publication example: [v1.13.7-lgg.1](https://github.com/lgg/leaf/releases/tag/v1.13.7-lgg.1). All three native platforms use standard GitHub-hosted build runners. See [release matrix](RELEASE_MATRIX.md) for publication and manual acceptance policy.
+**Fork source version:** v1.13.8-lgg.1. Verified full-matrix publication: [v1.13.8-lgg.1](https://github.com/lgg/leaf/releases/tag/v1.13.8-lgg.1) ([CI #14](https://github.com/lgg/leaf/actions/runs/48880772963)). All three native platforms use standard GitHub-hosted build runners. See [release matrix](RELEASE_MATRIX.md) for publication and manual acceptance policy.
 
 ## Isolation and persistence
 
@@ -20,7 +20,7 @@ Automated checks (all must be green for the exact source commit before any previ
 - Portable Windows ZIP using built-in PowerShell, with no installer packages downloaded
 - Existing .NET per-user Setup, native Linux DEB/AppImage and macOS universal APP/DMG, verified by the full-matrix publisher; NSIS/MSI is outside the distribution contract
 
-Real-device acceptance to complete before a stable desktop release (use synthetic Markdown files only, never private documents; old unsafe Windows CI artifacts were removed):
+Real-device acceptance to complete before a stable desktop release (the single authoritative checklist is [issue #11](https://github.com/lgg/leaf/issues/11)) (use synthetic Markdown files only, never private documents; old unsafe Windows CI artifacts were removed):
 - [ ] Download EXE/portable ZIP only from a **fully green privacy-scanned** run on the same tested commit, then launch the standalone EXE on Windows 10/11
 - [ ] Open via picker and drag-drop, edit and save a real .md/.txt file in its original folder
 - [ ] Export all open Markdown documents as a ZIP through the native Save dialog
