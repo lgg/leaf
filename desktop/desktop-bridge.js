@@ -611,6 +611,7 @@
   let availableUpdate = null;
   let downloadedUpdate = null;
   let checking = false;
+  let downloading = false;
   function hideUpdateNotice() {
     if (updateNotice) updateNotice.hidden = true;
   }
@@ -622,7 +623,7 @@
     hideUpdateNotice();
   });
   async function checkUpdates(manual = false) {
-    if (checking || closing) return;
+    if (checking || downloading || closing) return;
     checking = true;
     if (checkButton) checkButton.disabled = true;
     if (manual && updateStatus) updateStatus.textContent = 'Checking GitHub Releases, including prereleases…';
@@ -663,14 +664,17 @@
     });
   });
   if (downloadButton) downloadButton.addEventListener('click', async () => {
-    if (!availableUpdate || downloadedUpdate) return;
+    if (!availableUpdate || downloadedUpdate || checking || downloading || closing) return;
+    const requestedTag = availableUpdate.tag;
     if (!confirm('Download verified Leaf ' + availableUpdate.tag +
           ' from the official GitHub Release? No installation will start yet.')) return;
+    downloading = true;
     downloadButton.disabled = true;
+    if (checkButton) checkButton.disabled = true;
     if (updateStatus) updateStatus.textContent = 'Downloading and verifying GitHub SHA-256…';
     try {
-      const info = await invoke('desktop_download_update', {tag: availableUpdate.tag});
-      if (!info || info.tag !== availableUpdate.tag) throw new Error('Version changed during download.');
+      const info = await invoke('desktop_download_update', {tag: requestedTag});
+      if (!info || info.tag !== requestedTag) throw new Error('Version changed during download.');
       downloadedUpdate = info;
       downloadButton.hidden = true;
       if (installButton) {
@@ -681,7 +685,11 @@
     } catch (_) {
       if (updateStatus) updateStatus.textContent =
         'Download or integrity check failed. Files remain unchanged; retry.';
-    } finally { downloadButton.disabled = false; }
+    } finally {
+      downloading = false;
+      downloadButton.disabled = false;
+      if (checkButton) checkButton.disabled = false;
+    }
   });
   if (installButton) installButton.addEventListener('click', async () => {
     if (!downloadedUpdate || closing || restoring || nativeOpenPending) return;
