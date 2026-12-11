@@ -1,8 +1,10 @@
 # Leaf — fork changelog
 
-## v1.13.9 — Plain version tags
+## v1.13.9 — 2026-12-11 (Plain version tags)
 
 - Use plain `vMAJOR.MINOR.PATCH` tags for future releases; preserve existing release tags and assets unchanged. The first plain-tag release requires a manual update from legacy Windows installations. New updater builds understand both formats.
+- Derive the updater tag from Cargo package metadata and verify the exact delimited tag marker in the published Windows executable.
+- [CI #15](https://github.com/lgg/leaf/actions/runs/48890701299) passed all five jobs and published [v1.13.9](https://github.com/lgg/leaf/releases/tag/v1.13.9) with six packages and SHA256SUMS.txt. The real-device transition and subsequent update remain in #11.
 
 ## v1.13.8-lgg.1 — 2026-12-11 (Bounded legacy startup migration)
 
