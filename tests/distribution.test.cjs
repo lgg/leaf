@@ -80,7 +80,7 @@ test('publisher verifies exact source, complete inventory and remote digests bef
 
 
 test('native builds use committed dependencies and pinned Rust/CLI, without duplicating Ubuntu web tests', () => {
-  const lock=read('src-tauri/Cargo.lock');
+  const lock=read('src-tauri/Cargo.lock').replace(/\r\n/g,'\n');
   const config=JSON.parse(read('src-tauri/tauri.conf.json'));
   assert.ok(lock.includes('name = "leaf-desktop"\nversion = "'+config.version+'"'));
   for(const platform of ['desktop-windows','desktop-linux','desktop-macos']){
