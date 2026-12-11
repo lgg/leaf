@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import time
 import zipfile
 
 
@@ -99,6 +100,23 @@ def ensure_exact_tag(repo, tag, sha, get=api, command=gh):
             "Release tag is not pinned to the tested commit")
 
 
+def wait_for_release(find, *, ready, sleep=time.sleep, attempts=6):
+    """Retry only an absent/not-yet-visible expected release, never integrity errors."""
+    for attempt in range(attempts):
+        release = find()
+        if release is not None and ready(release):
+            return release
+        if attempt + 1 < attempts:
+            sleep(min(2 ** attempt, 8))
+    return None
+
+
+def require_exact_draft(release, sha):
+    require(release["draft"] and release["target_commitish"] == sha and release["prerelease"],
+            "Existing release is not an exact-SHA prerelease draft")
+    return True
+
+
 def main():
     repo = os.environ["GITHUB_REPOSITORY"]
     sha = os.environ["GITHUB_SHA"]
@@ -130,27 +148,37 @@ def main():
         gh("release", "create", tag, "--target", sha, "--title", f"Leaf {tag}",
            "--draft", "--prerelease", "--notes",
            f"Cross-platform preview built and tested on standard GitHub-hosted runners from {sha}. Windows 10/11 x64 portable and per-user Setup; Ubuntu/Linux x64 DEB and AppImage; universal macOS Intel/Apple Silicon DMG and APP archive. SHA-256 checksums included. Windows unsigned; macOS ad-hoc signed, not notarized. Manual GUI acceptance remains pending (#11).")
-        release = find_release()
-    require(release and release["draft"] and release["target_commitish"] == sha and release["prerelease"],
-            "Existing release is not an exact-SHA prerelease draft")
+        release = wait_for_release(find_release, ready=lambda item: require_exact_draft(item, sha))
+    require(release is not None, "Created release draft is not yet visible")
+    require_exact_draft(release, sha)
     for asset in release["assets"]:
         verify_asset(asset, expected)
     existing = {a["name"] for a in release["assets"]}
     for path in files:
         if path.name not in existing:
             gh("release", "upload", tag, str(path))
-    release = find_release()
-    require(release and release["draft"], "Release draft disappeared")
-    require(len(release["assets"]) == len(expected) and {a["name"] for a in release["assets"]} == set(expected),
-            "Remote inventory is incomplete")
-    for asset in release["assets"]:
-        verify_asset(asset, expected)
+    def uploaded_inventory(item):
+        require_exact_draft(item, sha)
+        for asset in item["assets"]:
+            verify_asset(asset, expected)
+        names = [a["name"] for a in item["assets"]]
+        require(len(names) == len(set(names)), "Duplicate remote asset")
+        return set(names) == set(expected)
+
+    release = wait_for_release(find_release, ready=uploaded_inventory)
+    require(release is not None, "Remote inventory is incomplete")
     current_main()
     ensure_exact_tag(repo, tag, sha)
     current_main()
     gh("release", "edit", tag, "--draft=false", "--prerelease")
-    published = find_release()
-    require(published and not published["draft"] and published["prerelease"], "Release was not published")
+    def published_ready(item):
+        require(item["prerelease"] and item["target_commitish"] == sha, "Published release metadata mismatch")
+        if item["draft"]:
+            return False
+        return True
+
+    published = wait_for_release(find_release, ready=published_ready)
+    require(published is not None, "Release was not published")
     ref = api(f"repos/{repo}/git/ref/tags/{tag}")["object"]
     require(resolve_tag_object(repo, ref) == sha, "Published release tag mismatch")
     print(f"Published all verified assets: https://github.com/{repo}/releases/tag/{tag}")
