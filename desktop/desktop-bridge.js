@@ -483,13 +483,29 @@
     try {
       const data = await invoke('desktop_restore');
       if (data.sessionPresent === false) {
-        const primaryRestored=typeof restoreWorkspace==='function'&&restoreWorkspace();
+        const deferredPrimary=[];
+        const primaryRestored=typeof restoreWorkspace==='function'&&restoreWorkspace(null, workspace=>{
+          const editable=workspace.tabs.filter(tab=>!tab.readonly);
+          const selected=new Set(editable.slice(0,60).map(tab=>tab.id));
+          const active=editable.find(tab=>tab.id===workspace.activeTabId);
+          // Keep the selected document even if it was beyond the startup limit.
+          if(active&&!selected.has(active.id)){
+            selected.delete(editable[59].id);
+            selected.add(active.id);
+          }
+          const chosen=workspace.tabs.filter(tab=>{
+            if(tab.readonly||selected.has(tab.id))return true;
+            deferredPrimary.push(tab);
+            return false;
+          });
+          return {...workspace,tabs:chosen};
+        });
         // One-time migration from older desktop previews that used browser storage.
         // These copies are UNBOUND drafts; never assume a path from the browser.
         // Include separate conflict backups without deleting original browser data.
         const backupCopies = typeof availableWorkspaceRecoveries === 'function'
           ? availableWorkspaceRecoveries() : [];
-        let deferredDrafts=0;
+        let deferredDrafts=primaryRestored?deferredPrimary.length:0;
         for (const tab of primaryRestored?tabs:[]) {
           tab.nativePath = null;
           tab.nativeRev = null;
@@ -504,6 +520,7 @@
           bodies.add(content);return true;
         };
         for(const tab of tabs)rememberSignature(tab.name,tab.content);
+        for(const tab of deferredPrimary)rememberSignature(tab.name,tab.content.replace(/\r\n?/g,'\n'));
         let importedBackups = 0;
         for (const backup of backupCopies) {
           try {
@@ -511,11 +528,12 @@
             for (const oldTab of payload.tabs || []) {
               if (!oldTab || oldTab.readonly || typeof oldTab.content !== 'string') continue;
               const name = typeof oldTab.name === 'string' ? oldTab.name : 'recovery.md';
-              if(!rememberSignature(name,oldTab.content))continue;
-              if(tabs.filter(tab=>!tab.readonly).length>=60){deferredDrafts++;continue;}
+              const content=oldTab.content.replace(/\r\n?/g,'\n');
+              if(!rememberSignature(name,content))continue;
+              if(tabs.filter(tab=>!tab.readonly).length>=60||tabs.length>=1000){deferredDrafts++;continue;}
               tabs.push({
                 id: nextTabId++, name, label: (oldTab.label || name) + ' · recovery',
-                browserTitle: '', content: oldTab.content, handle: null, dirty: true,
+                browserTitle: '', content, handle: null, dirty: true,
                 readonly: false, nativePath: null, nativeRev: null, nativeEol: 'lf'
               });
               importedBackups++;

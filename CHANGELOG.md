@@ -1,11 +1,17 @@
 # Leaf — fork changelog
 
-## v1.13.7-lgg.1 — Unreleased (Targeted audit follow-up)
+## v1.13.8-lgg.1 — Bounded legacy startup migration
+
+- Limit automatic migration to 60 editable legacy documents while retaining the selected tab, preserving the original backups and making deferred documents accessible through explicit recovery.
+- Add boundary regression coverage and synchronize documentation with the verified v1.13.7 prerelease.
+- Publication status is available in [GitHub Releases](https://github.com/lgg/leaf/releases); real-device acceptance is tracked separately in #11.
+
+## v1.13.7-lgg.1 — 2026-12-11 (Targeted audit follow-up)
 
 - Make legacy browser-storage drafts recoverable explicitly after initial native migration, without replacing current documents or deleting the originals.
 - Retry bounded GitHub release visibility delays while retaining exact-commit and asset-integrity checks.
 - Commit Cargo.lock from the tested release, pin native build tools, require locked Cargo resolution, and avoid duplicate Ubuntu web regression runs.
-- Refresh documentation and regression coverage. Full native matrix and manual GUI acceptance are pending.
+- Refresh documentation and regression coverage. [CI #13](https://github.com/lgg/leaf/actions/runs/48871925143) passed all five jobs and published all six packages plus SHA256SUMS.txt. Manual GUI acceptance remains pending.
 
 ## v1.13.6-lgg.1 — 2026-12-11 (Recovery and reliability hardening)
 

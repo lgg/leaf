@@ -14,7 +14,7 @@ Offline-capable in your browser, on mobile, and on Windows, Linux and macOS.
 [![macOS downloads](https://img.shields.io/badge/MACOS-454545?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/lgg/leaf/releases)
 [![Linux downloads](https://img.shields.io/badge/LINUX-454545?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/lgg/leaf/releases)
 
-![Fork version v1.13.7-lgg.1](https://img.shields.io/badge/version-v1.13.7--lgg.1-8b6e4e)
+![Fork version v1.13.8-lgg.1](https://img.shields.io/badge/version-v1.13.8--lgg.1-8b6e4e)
 ![Platform web, PWA, Windows, Linux and macOS](https://img.shields.io/badge/platform-web%20%2F%20PWA%20%2F%20Windows%20%2F%20Linux%20%2F%20macOS-555)
 ![Offline capable](https://img.shields.io/badge/offline-yes-3a6640)
 
@@ -35,9 +35,9 @@ Leaf is a focused, offline-capable Markdown and plain-text editor. It runs as a 
 | Web / PWA | Available | [Open the editor](https://lgg.github.io/leaf/editor.html) or install it from your browser |
 | Windows 10/11 x64 | Published prerelease | [GitHub Releases](https://github.com/lgg/leaf/releases) — Portable ZIP or per-user Setup EXE |
 | Linux x64 | Published prerelease | [GitHub Releases](https://github.com/lgg/leaf/releases) — DEB or AppImage |
-| macOS Intel / Apple Silicon | Automated prerelease target | [GitHub Releases](https://github.com/lgg/leaf/releases) — universal DMG or APP archive (when published) |
+| macOS Intel / Apple Silicon | Published prerelease | [GitHub Releases](https://github.com/lgg/leaf/releases) — universal DMG or APP archive |
 
-The unified v1.13.7 release pipeline builds Windows, Linux and universal macOS on standard GitHub-hosted runners. All six packages must pass automated checks before an unsigned prerelease is published with SHA-256 checksums. [Manual GUI acceptance](https://github.com/lgg/leaf/issues/11) remains separate.
+Full-matrix publication was verified with [v1.13.7-lgg.1](https://github.com/lgg/leaf/releases/tag/v1.13.7-lgg.1). See [GitHub Releases](https://github.com/lgg/leaf/releases) for the current downloadable version; the source version shown above may be newer. The unified pipeline builds Windows, Linux and universal macOS on standard GitHub-hosted runners. All six packages must pass automated checks before an unsigned prerelease is published with SHA-256 checksums. [Manual GUI acceptance](https://github.com/lgg/leaf/issues/11) remains separate.
 
 - **Windows:** unzip the Portable ZIP and launch `leaf-desktop.exe`, or run the per-user Setup EXE. Microsoft Edge WebView2 Runtime is required.
 - **Linux:** install the DEB with `sudo apt install ./Leaf-linux-x64.deb` on a compatible Debian-based distribution, or use `chmod +x Leaf-linux-x64.AppImage` followed by `./Leaf-linux-x64.AppImage`. A compatible WebKitGTK runtime is required; AppImage launch may also require FUSE support.
@@ -76,7 +76,7 @@ Leaf desktop uses the **same editor** with a small, separate Rust/Tauri layer. T
 - Native saves preserve standard Windows CRLF line endings when the original file used CRLF.
 - An interrupted or failed save retains the unsaved editor text; a disk-conflict warning never silently overwrites external changes.
 - The early-access Windows setup adds a Start menu shortcut and an Apps & features uninstall entry. Default `.md` / `.txt` file associations and Explorer Open with integration are intentionally out of scope; use the native in-app Open dialog or drag and drop.
-- Tabs, order, custom labels and per-document titles persist in local app settings. Unlike the web/PWA, desktop file text is not duplicated into browser localStorage; recovery drafts live in the native session (350 ms debounce, with flush scheduling at least every 2 seconds during continuous typing). On restart, Leaf reads real files again from disk. Unsaved drafts can be recovered explicitly; missing files become recovery drafts that must be saved to a new location. For older browser-storage drafts, free a document tab if needed, then choose **Settings → Current document → recover legacy draft**. Recovery creates a separate unsaved copy and retains the original backups.
+- Tabs, order, custom labels and per-document titles persist in local app settings. Unlike the web/PWA, desktop file text is not duplicated into browser localStorage; recovery drafts live in the native session (350 ms debounce, with flush scheduling at least every 2 seconds during continuous typing). On restart, Leaf reads real files again from disk. Unsaved drafts can be recovered explicitly; missing files become recovery drafts that must be saved to a new location. Automatic legacy migration opens at most 60 editable documents, preserving the selected document; overflow remains in the original storage. For older browser-storage drafts, free a document tab if needed, then choose **Settings → Current document → recover legacy draft**. Recovery creates a separate unsaved copy and retains the original backups.
 - Drag and drop existing Markdown/text files onto the desktop window; only actual OS-dropped paths are authorized. Export all documents as a native ZIP file.
 - **Opt-in Windows updates (portable and installed):** Leaf checks official GitHub Releases, including prereleases, once at startup and on request in Settings → About. New versions show release notes and a download button. Only on separate user approvals does the bundled Windows helper download the official ZIP/Setup, verify SHA-256 and asset size, save recovery drafts, then replace/restart portable Leaf or launch per-user Setup after exiting. No silent downloads or forced installation.
 - Web/email links in Markdown previews open in the OS default application; unsafe link schemes are rejected.

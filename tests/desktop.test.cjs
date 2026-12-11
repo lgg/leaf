@@ -36,9 +36,9 @@ test('Tauri capabilities do not enable unrestricted file system APIs', () => {
 test('Tauri and web release identifiers are coherent', () => {
   const config = require('../src-tauri/tauri.conf.json');
   const cargo = fs.readFileSync(path.join(root, 'src-tauri', 'Cargo.toml'), 'utf8');
-  assert.equal(config.version, '1.13.7');
-  assert.match(cargo, /version = "1\.13\.7"/);
-  assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /1\.13\.7-lgg\.1/);
+  assert.equal(config.version, '1.13.8');
+  assert.match(cargo, /version = "1\.13\.8"/);
+  assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /1\.13\.8-lgg\.1/);
 });
 
 test('desktop stage creates offline assets without adding web-only service worker', () => {
@@ -72,7 +72,7 @@ test('desktop stage creates offline assets without adding web-only service worke
   assert.ok(dist.includes('id="chk-about-show-startup"'));
   assert.ok(dist.includes('id="about-dialog-version"'));
   assert.ok(dist.includes('const SETTINGS_TAB_NAMES = Array.from('), 'all six settings tabs must be interactive');
-  assert.ok(dist.includes('id="about-dialog-version">v1.13.7-lgg.1'), 'welcome popup must have actual new version');
+  assert.ok(dist.includes('id="about-dialog-version">v1.13.8-lgg.1'), 'welcome popup must have actual new version');
   // Regressions seen in v1.11.1: old native startup defaults forced Welcome
   // back on, and Settings remained visible underneath the popup after restart.
   assert.ok(dist.includes("const ABOUT_STARTUP_KEY = 'leaf-about-startup-explicit-v1'"));
@@ -82,7 +82,7 @@ test('desktop stage creates offline assets without adding web-only service worke
   assert.ok(dist.includes("document.getElementById('settings-overlay').style.display='none';"));
   assert.ok(!dist.includes("aboutStartup.checked = document.body.dataset.leafDesktop === 'true'"));
 
-  assert.ok(dist.includes('id="about-current-version">v1.13.7-lgg.1'), 'Settings About must have current version');
+  assert.ok(dist.includes('id="about-current-version">v1.13.8-lgg.1'), 'Settings About must have current version');
   const popup = dist.slice(dist.indexOf('<!-- About Modal -->'),dist.indexOf('<script>',dist.indexOf('<!-- About Modal -->')));
   assert.ok(popup.includes('original repository') && popup.includes('fork repository'), 'welcome popup credits must not regress');
   assert.ok(!popup.includes('Version, repositories and updates are in Settings'));
@@ -245,7 +245,7 @@ test('desktop session persists through native commands only and migrates older p
   assert.ok(bridge.includes("invoke('desktop_save_session', {session: snapshot})"));
   assert.ok(bridge.includes("registerNativeWorkspaceScheduler(scheduleSession);"));
   assert.ok(!bridge.includes('browserSchedule()'));
-  assert.ok(bridge.includes("const primaryRestored=typeof restoreWorkspace==='function'&&restoreWorkspace();"));
+  assert.ok(bridge.includes("const primaryRestored=typeof restoreWorkspace==='function'&&restoreWorkspace(null, workspace=>{"));
   assert.ok(bridge.includes('tab.nativePath = null;'));
   assert.ok(bridge.includes('if (!tab.readonly) tab.dirty = true;'));
 });
@@ -603,7 +603,7 @@ test('native Windows updater checks prereleases and requires separate download a
   const main = fs.readFileSync(path.join(root,'src-tauri','src','main.rs'),'utf8');
   const updateCss = fs.readFileSync(path.join(root,'desktop','desktop-updater.css'),'utf8');
   const release = fs.readFileSync(path.join(root,'.github','workflows','desktop-release.yml'),'utf8');
-  assert.match(rust, /CURRENT_TAG: &str = "v1\.13\.7-lgg\.1"/);
+  assert.match(rust, /CURRENT_TAG: &str = "v1\.13\.8-lgg\.1"/);
   for (const action of ['desktop_check_update','desktop_download_update','desktop_apply_update']) {
     assert.ok(main.includes('desktop_updater::'+action));
     assert.ok(bridge.includes("'"+action+"'"));
@@ -1066,7 +1066,7 @@ test('release check and download cannot overlap or reset the selected update', a
   const checkButton=control(),downloadButton=control(),installButton=control();
   const calls=[];
   let resolveCheck,resolveDownload;
-  const info={tag:'v1.13.7-lgg.2',mode:'portable',bytes:4096};
+  const info={tag:'v1.13.8-lgg.2',mode:'portable',bytes:4096};
   const api=new Function('checkButton','downloadButton','installButton','invoke','confirm',
     'let closing=false,updateStatus=null,updatePanel=null,updateNotes=null,updateNotice=null,updateNoticeText=null;const document={getElementById:()=>null};'+
     bridge.slice(start,end)+';return {checkUpdates,state:()=>({availableUpdate,downloadedUpdate,checking,downloading})};'
@@ -1137,4 +1137,44 @@ test('explicit legacy recovery is available after migration and never overwrites
   assert.deepEqual(calls,[2,'persist']);
   assert.equal(records[0].workspace.tabs.length,5);
   assert.deepEqual(api.legacyDraftChoices(records,tabs).map(x=>x.name),['same','autosave']);
+});
+
+
+test('legacy primary startup respects the native editable tab limit and leaves overflow recoverable', async () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const html=fs.readFileSync(path.join(root,'editor.html'),'utf8');
+  const start=bridge.indexOf('  async function restore()'),end=bridge.indexOf('  window.leafDesktop',start);
+  const choiceStart=bridge.indexOf('  function legacyDraftChoices('),choiceEnd=bridge.indexOf('  function recoverLegacyDraft(',choiceStart);
+  const sharedStart=html.indexOf('function restoreWorkspace('),sharedEnd=html.indexOf('function availableWorkspaceRecoveries()',sharedStart);
+  assert.ok(start>=0&&end>start&&choiceStart>=0&&choiceEnd>choiceStart&&sharedStart>=0&&sharedEnd>sharedStart);
+  for(const [count,active,readonly] of [[59,59,false],[60,60,false],[61,61,false],[100,100,false],[61,62,true]]){
+    const payload={version:2,activeTabId:active,tabs:Array.from({length:count},(_,i)=>({id:i+1,name:'legacy-'+(i+1)+'.md',content:'draft-'+(i+1),dirty:false}))};
+    if(readonly)payload.tabs.push({id:62,name:'help.md',content:'help',readonly:true});
+    const raw=JSON.stringify(payload);
+    const backups=[{raw:JSON.stringify({tabs:[{id:1,name:'legacy-1.md',content:'draft-1'},{id:2,name:'backup.md',content:'backup'}]})}];
+    const state={notices:[],snapshots:[]};
+    const run=new Function('raw','backups','state',
+      "let restoring=true,sessionRecoveryBlocked=false,isDirty=false,nextTabId=2,activeTabId=1,fileHandle=null,lastSavedContent='',currentMode='write';"+
+      "let tabs=[{id:1,name:'untitled.txt',content:'',dirty:false}];const editor={value:''},document={body:{inert:false,setAttribute(){},removeAttribute(){}},getElementById:()=>({value:''})};"+
+      "const WORKSPACE_KEY='legacy',localStorage={getItem:()=>raw};function getActiveTab(){return tabs.find(t=>t.id===activeTabId)}function current(){return getActiveTab()}"+
+      "function availableWorkspaceRecoveries(){return backups}function seedMilestones(){}function updateStats(){}function renderTabs(){}function syncDocumentTitles(){}"+
+      "function workspaceNotice(s){state.notices.push(s)}function safeError(e){return String(e)}function scheduleSession(){state.snapshots.push(tabs.filter(t=>!t.readonly).length)}"+
+      "async function invoke(){return {sessionPresent:false,tabs:[],launchFiles:[]}}"+
+      html.slice(sharedStart,sharedEnd)+bridge.slice(choiceStart,choiceEnd)+bridge.slice(start,end)+
+      ";return async()=>{await restore();return {tabs,activeTabId,editor,blocked:sessionRecoveryBlocked,choices:legacyDraftChoices([{workspace:JSON.parse(raw)},...backups.map(b=>({workspace:JSON.parse(b.raw)}))],tabs)};};"
+    )(raw,backups,state);
+    const result=await run();
+    assert.equal(result.blocked,false);
+    assert.equal(result.activeTabId,active);
+    assert.equal(result.editor.value,readonly?'help':'draft-'+active);
+    assert.equal(result.tabs.filter(t=>!t.readonly).length,60);
+    assert.deepEqual(state.snapshots,[60]);
+    assert.ok(result.tabs.filter(t=>!t.readonly).every(t=>t.dirty&&t.nativePath===null));
+    const expected=payload.tabs.filter(t=>!t.readonly&&!result.tabs.some(open=>open.name===t.name)).map(t=>t.name);
+    if(count>=60)expected.push('backup.md');
+    assert.deepEqual(result.choices.map(t=>t.name),expected);
+    assert.equal(JSON.stringify(payload),raw);
+    if(count>=60)assert.ok(state.notices.some(s=>s.includes('recover legacy draft')));
+    else assert.ok(result.tabs.some(t=>t.name==='backup.md'));
+  }
 });

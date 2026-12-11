@@ -1779,7 +1779,7 @@ dependencies = [
 
 [[package]]
 name = "leaf-desktop"
-version = "1.13.7"
+version = "1.13.8"
 dependencies = [
  "fs2",
  "hex",

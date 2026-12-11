@@ -9,7 +9,7 @@ const workflow = p => read('.github/workflows/' + p + '.yml');
 test('packaging preserves product, version and native targets', () => {
   const base = JSON.parse(read('src-tauri/tauri.conf.json'));
   assert.equal(base.productName, 'Leaf');
-  assert.equal(base.version, '1.13.7');
+  assert.equal(base.version, '1.13.8');
   assert.deepEqual(JSON.parse(read('src-tauri/tauri.linux.conf.json')).bundle.targets, ['deb','appimage']);
   const mac = JSON.parse(read('src-tauri/tauri.macos.conf.json')).bundle;
   assert.deepEqual(mac.targets, ['app','dmg']);

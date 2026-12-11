@@ -1,6 +1,6 @@
 [package]
 name = "leaf-desktop"
-version = "1.13.7"
+version = "1.13.8"
 description = "Leaf — distraction-free Markdown editor"
 authors = ["Dan (original Leaf)", "lgg (fork)"]
 edition = "2021"
