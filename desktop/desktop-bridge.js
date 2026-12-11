@@ -423,7 +423,7 @@
     let readyPending=false;
     try {
       const data = await invoke('desktop_restore');
-      if (!(data.tabs && data.tabs.length)) {
+      if (data.sessionPresent === false) {
         const primaryRestored=typeof restoreWorkspace==='function'&&restoreWorkspace();
         // One-time migration from older desktop previews that used browser storage.
         // These copies are UNBOUND drafts; never assume a path from the browser.
