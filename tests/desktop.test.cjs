@@ -969,7 +969,7 @@ test('updater freezes editor and waits for accepted saves before recovery and ha
     const invoke=async(command)=>{order.push(command)};
     const tauri={window:{getCurrentWindow:()=>({close:async()=>{order.push('close');assert.equal(body.inert,true)}})}};
     const getState=new Function('installButton','document','confirm','saveQueue','flushSession','invoke','tauri','order',
-      "let downloadedUpdate={mode:'portable',tag:'test'},closing=false,restoring=false,nativeOpenPending=false,updateApproved=false,updateStatus=null,downloadButton={hidden:true,disabled:true};"+
+      "let downloadedUpdate={mode:'portable',tag:'test'},closing=false,restoring=false,nativeOpenPending=false,updateApproved=false,updateStatus=null,downloadButton={hidden:true,disabled:true};let checking=false,downloading=false;"+
       "function saveActiveTabState(){order.push('snapshot')}function leaveDocumentComposition(){order.push('composition')}"+
       bridge.slice(start,end)+";return ()=>({closing,updateApproved,downloadedUpdate,downloadButton});")(
         button,{body},()=>true,queue,async()=>{order.push('flush');if(failRecovery)throw Error('recovery failed')},invoke,tauri,order);
@@ -1057,4 +1057,38 @@ test('repeated manual saves are coalesced, with at most one follow-up while a wr
   pending.shift()(true);while(!pending.length)await Promise.resolve();
   pending.shift()(true);await Promise.all([first,next]);
   assert.deepEqual(writes,[false,false]);assert.equal(tab.nativeSavePending,0);
+});
+
+
+test('release check and download cannot overlap or reset the selected update', async () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf('  let availableUpdate = null;');
+  const end=bridge.indexOf("  if (installButton) installButton.addEventListener('click', async () => {",start);
+  const control=()=>({hidden:false,disabled:false,addEventListener(_,fn){this.click=fn;}});
+  const checkButton=control(),downloadButton=control(),installButton=control();
+  const calls=[];
+  let resolveCheck,resolveDownload;
+  const info={tag:'v1.13.5-lgg.2',mode:'portable',bytes:4096};
+  const api=new Function('checkButton','downloadButton','installButton','invoke','confirm',
+    'let closing=false,updateStatus=null,updatePanel=null,updateNotes=null,updateNotice=null,updateNoticeText=null;const document={getElementById:()=>null};'+
+    bridge.slice(start,end)+';return {checkUpdates,state:()=>({availableUpdate,downloadedUpdate,checking,downloading})};'
+  )(checkButton,downloadButton,installButton,(cmd,args)=>{
+    calls.push([cmd,args]);
+    return new Promise(resolve=>{if(cmd==='desktop_check_update')resolveCheck=resolve;else resolveDownload=resolve;});
+  },()=>true);
+  const first=api.checkUpdates(true);
+  await downloadButton.click();
+  assert.equal(calls.length,1);
+  resolveCheck(info);
+  await first;
+  const download=downloadButton.click();
+  await api.checkUpdates(true);
+  await downloadButton.click();
+  assert.equal(calls.length,2);
+  assert.equal(checkButton.disabled,true);
+  assert.deepEqual(calls[1],['desktop_download_update',{tag:info.tag}]);
+  resolveDownload(info);
+  await download;
+  assert.equal(api.state().downloadedUpdate,info);
+  assert.equal(checkButton.disabled,false);
 });
