@@ -12,7 +12,6 @@
   let saveQueue = Promise.resolve();
   let nativeOpenPending=false;
   let closing = false;
-  let updateApproved = false;
   let sessionRecoveryBlocked = false;
 
   // Only the staged native frontend invokes the read-only font command.
@@ -713,18 +712,12 @@
       saveActiveTabState();
       // Protect all documents before launching a helper that must wait for exit.
       await flushSession();
-      await invoke('desktop_apply_update', {tag: downloadedUpdate.tag});
-      updateApproved = true;
       if (updateStatus) updateStatus.textContent = 'Closing Leaf safely to apply the update…';
-      if (!tauri.window || !tauri.window.getCurrentWindow) throw new Error('Window API unavailable.');
-      // Let the guarded close handler acquire closing and flush again.
-      // Keep the editor inert until it has destroyed the window.
-      closing=false;
-      await tauri.window.getCurrentWindow().close();
+      // Successful native handoff exits the process; keep the editor frozen.
+      await invoke('desktop_apply_update', {tag: downloadedUpdate.tag});
     } catch (_) {
       closing=false;
       body.inert=false;
-      updateApproved = false;
       if (updateStatus) updateStatus.textContent =
         'Update could not start safely. Your documents are intact; verify the download again before retrying.';
       downloadedUpdate=null;
@@ -760,7 +753,7 @@
         await saveQueue;
         if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
         saveActiveTabState();
-        if (!updateApproved && tabs.some(tab => tab.dirty) &&
+        if (tabs.some(tab => tab.dirty) &&
             !confirm('Unsaved edits exist. Leaf will keep recovery drafts. Exit without saving them to disk?')) {
           closing=false;body.inert=false;return;
         }
