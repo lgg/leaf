@@ -1,246 +1,59 @@
-name: Leaf desktop Linux x64 — Docker on Windows
+name: Leaf Linux x64
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/desktop-linux.yml'
-      - 'src-tauri/Cargo.toml'
-      - 'src-tauri/tauri.conf.json'
-  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
-concurrency:
-  group: leaf-linux-${{ github.ref }}
-  cancel-in-progress: false
+env:
+  LEAF_DESKTOP_PLATFORM: linux
+  APPIMAGE_EXTRACT_AND_RUN: '1'
 
 jobs:
-  linux-docker:
-    if: github.repository == 'lgg/leaf' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, leaf-runner-ci, Windows, X64]
-    timeout-minutes: 120
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      artifact_id: ${{ steps.artifact.outputs.artifact-id }}
-    defaults:
-      run:
-        shell: powershell
+  linux-packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
-      - name: Verify Windows runner can access Linux Docker engine
-        run: |
-          $ErrorActionPreference = 'Stop'
-          foreach ($key in @('GITHUB_WORKSPACE','RUNNER_WORKSPACE','RUNNER_TEMP','USERPROFILE','LOCALAPPDATA','APPDATA','TEMP','TMP','USERNAME','COMPUTERNAME')) {
-            $value = [Environment]::GetEnvironmentVariable($key)
-            if ($value -and $value.Length -gt 2) { Write-Output "::add-mask::$value" }
-          }
-          if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw 'Docker CLI missing; no installation attempted' }
-          $os = docker info --format '{{.OSType}}' 2>$null
-          if ($LASTEXITCODE -ne 0 -or $os -ne 'linux') { throw 'Docker Linux engine unavailable; no installation or engine changes attempted' }
-          docker buildx version
-          if ($LASTEXITCODE -ne 0) { throw 'Docker Buildx unavailable; no installation attempted' }
-          Write-Host 'Docker Linux engine available'
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ github.sha }}
-      - name: Validate source version and commit
-        id: version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install native build dependencies
         run: |
-          $ErrorActionPreference = 'Stop'
-          $head = git rev-parse HEAD 2>$null
-          if ($LASTEXITCODE -ne 0 -or $head -ne $env:GITHUB_SHA) { throw 'Source commit mismatch.' }
-          $version = [string](Get-Content -Raw 'src-tauri/tauri.conf.json' | ConvertFrom-Json).version
-          if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid version.' }
-          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$version" + [Environment]::NewLine)
-      - name: Build Linux packages in isolated Docker build
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev libfontconfig1-dev fontconfig libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libgtk-3-dev patchelf xdg-utils desktop-file-utils squashfs-tools libfuse2t64 file wget
+          rustup update stable
+          rustup default stable
+          npm install --global @tauri-apps/cli@2
+      - name: Test and stage
         run: |
-          $ErrorActionPreference = 'Stop'
-          $root = Join-Path $env:RUNNER_TEMP ('leaf-linux-' + [Guid]::NewGuid().ToString('N'))
-          $context = Join-Path $root 'source'
-          $output = Join-Path $root 'packages'
-          New-Item -ItemType Directory -Path $context,$output | Out-Null
-          try {
-            $archive = Join-Path $root 'source.tar'
-            git archive --format=tar --output=$archive HEAD
-            if ($LASTEXITCODE -ne 0) { throw 'git archive failed' }
-            tar -xf $archive -C $context
-            if ($LASTEXITCODE -ne 0) { throw 'Source extraction failed' }
-            $dockerfile = @'
-          FROM rust:1-bookworm AS build
-          ENV DEBIAN_FRONTEND=noninteractive LEAF_DESKTOP_PLATFORM=linux APPIMAGE_EXTRACT_AND_RUN=1 CARGO_TERM_COLOR=never
-          RUN apt-get update && apt-get install -y --no-install-recommends nodejs git ca-certificates curl file pkg-config build-essential libwebkit2gtk-4.1-dev libfontconfig1-dev fontconfig libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libgtk-3-dev patchelf xdg-utils desktop-file-utils squashfs-tools libfuse2 wget && rm -rf /var/lib/apt/lists/*
-          RUN pkg-config --exists webkit2gtk-4.1 fontconfig
-          RUN cargo install tauri-cli --version '^2' --locked
-          WORKDIR /source
-          COPY . .
-          RUN node --test tests/leaf.test.cjs tests/desktop.test.cjs tests/distribution.test.cjs && node desktop/stage.cjs
-          RUN cargo test --manifest-path src-tauri/Cargo.toml
-          RUN cargo tauri build --ci --bundles deb,appimage --config src-tauri/tauri.linux.conf.json
-          RUN set -eu; mkdir /packages; \
-              deb="$(find src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' -type f)"; \
-              app="$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' -type f)"; \
-              test -f "$deb"; test -f "$app"; test -x "$app"; \
-              cp "$deb" /packages/Leaf-linux-x64.deb; cp "$app" /packages/Leaf-linux-x64.AppImage; \
-              dpkg-deb --info /packages/Leaf-linux-x64.deb; \
-              test "$(dpkg-deb -f /packages/Leaf-linux-x64.deb Architecture)" = amd64; \
-              file /packages/Leaf-linux-x64.AppImage | grep -q 'x86-64'; \
-              cd /packages; sha256sum Leaf-linux-x64.deb Leaf-linux-x64.AppImage > SHA256SUMS.linux.txt; sha256sum -c SHA256SUMS.linux.txt
-          FROM scratch AS packages
-          COPY --from=build /packages/ /
-          '@
-            $dockerfile | Set-Content -LiteralPath (Join-Path $context 'Dockerfile') -Encoding ascii
-            # All tool installations occur inside the Linux image/cache.
-            # Raw build output stays on the runner; never print private host paths.
-            $log = Join-Path $env:RUNNER_TEMP 'leaf-linux-docker-build.log'
-            $ErrorActionPreference = 'Continue'
-            docker buildx build --platform linux/amd64 --progress plain --target packages --output "type=local,dest=$output" $context *> $log
-            $code = $LASTEXITCODE
-            $ErrorActionPreference = 'Stop'
-            if ($code -ne 0) { throw 'Linux Docker build failed; full diagnostics remain on the runner.' }
-            $assetNames = @('Leaf-linux-x64.deb','Leaf-linux-x64.AppImage','SHA256SUMS.linux.txt')
-            foreach ($asset in $assetNames) {
-              if (-not (Test-Path -LiteralPath (Join-Path $output $asset) -PathType Leaf)) { throw "Missing $asset" }
-            }
-            $manifest = Get-Content -LiteralPath (Join-Path $output 'SHA256SUMS.linux.txt')
-            foreach ($asset in $assetNames[0..1]) {
-              $hash = (Get-FileHash -LiteralPath (Join-Path $output $asset) -Algorithm SHA256).Hash.ToLowerInvariant()
-              if ($manifest -notcontains "$hash  $asset") { throw "Checksum mismatch: $asset" }
-            }
-            $dest = Join-Path $env:RUNNER_TEMP ("leaf-linux-release-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
-            if (Test-Path -LiteralPath $dest) { throw 'Unexpected existing output folder' }
-            New-Item -ItemType Directory -Path $dest | Out-Null
-            foreach ($asset in $assetNames) { Copy-Item -LiteralPath (Join-Path $output $asset) -Destination $dest }
-            [IO.File]::AppendAllText($env:GITHUB_ENV, "LEAF_LINUX_OUTPUT=$dest" + [Environment]::NewLine)
-            Write-Host 'Linux x64 DEB and AppImage verified'
-          } finally {
-            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
-          }
-      - name: Upload verified candidate only
-        id: artifact
-        uses: actions/upload-artifact@v4
+          node --test tests/leaf.test.cjs tests/desktop.test.cjs tests/distribution.test.cjs
+          node desktop/stage.cjs
+          cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Build and verify Linux packages
+        run: |
+          set -euo pipefail
+          tauri build --ci --bundles deb,appimage --config src-tauri/tauri.linux.conf.json
+          root=src-tauri/target/release/bundle
+          mkdir release-assets
+          deb=("$root"/deb/*.deb)
+          app=("$root"/appimage/*.AppImage)
+          test "${#deb[@]}" = 1 && test -f "${deb[0]}"
+          test "${#app[@]}" = 1 && test -x "${app[0]}"
+          cp "${deb[0]}" release-assets/Leaf-linux-x64.deb
+          cp "${app[0]}" release-assets/Leaf-linux-x64.AppImage
+          dpkg-deb --info release-assets/Leaf-linux-x64.deb
+          test "$(dpkg-deb -f release-assets/Leaf-linux-x64.deb Architecture)" = amd64
+          file release-assets/Leaf-linux-x64.AppImage | grep 'x86-64'
+          cd release-assets
+          sha256sum Leaf-linux-x64.deb Leaf-linux-x64.AppImage > SHA256SUMS.linux.txt
+          sha256sum -c SHA256SUMS.linux.txt
+      - uses: actions/upload-artifact@v4
         with:
           name: leaf-linux-x64-release-candidate
-          path: ${{ env.LEAF_LINUX_OUTPUT }}/*
+          path: release-assets/*
           if-no-files-found: error
-          retention-days: 7
-      - name: Clean job output
-        if: always()
-        run: |
-          if ($env:LEAF_LINUX_OUTPUT) { Remove-Item -LiteralPath $env:LEAF_LINUX_OUTPUT -Recurse -Force -ErrorAction SilentlyContinue }
-
-  publish-linux-preview:
-    needs: linux-docker
-    if: github.repository == 'lgg/leaf' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, leaf-runner-ci, Windows, X64]
-    timeout-minutes: 30
-    permissions:
-      contents: write
-      actions: read
-    defaults:
-      run:
-        shell: powershell
-    steps:
-      - name: Prepare isolated publisher output
-        run: |
-          $ErrorActionPreference = 'Stop'
-          foreach ($key in @('GITHUB_WORKSPACE','RUNNER_WORKSPACE','RUNNER_TEMP','USERPROFILE','LOCALAPPDATA','APPDATA','TEMP','TMP','USERNAME','COMPUTERNAME')) {
-            $value = [Environment]::GetEnvironmentVariable($key)
-            if ($value -and $value.Length -gt 2) { Write-Output "::add-mask::$value" }
-          }
-          $dir = Join-Path $env:RUNNER_TEMP ('leaf-linux-publish-' + [Guid]::NewGuid().ToString('N'))
-          New-Item -ItemType Directory -Path $dir | Out-Null
-          [IO.File]::AppendAllText($env:GITHUB_ENV, "LEAF_LINUX_PUBLISH=$dir" + [Environment]::NewLine)
-      - name: Download exact successful build artifact
-        uses: actions/download-artifact@v4
-        with:
-          artifact-ids: ${{ needs.linux-docker.outputs.artifact_id }}
-          merge-multiple: true
-          path: ${{ env.LEAF_LINUX_PUBLISH }}
-      - name: Validate provenance and publish independent Linux prerelease
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          LEAF_VERSION: ${{ needs.linux-docker.outputs.version }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ($env:LEAF_VERSION -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or $env:GITHUB_SHA -notmatch '^[0-9a-f]{40}$') { throw 'Invalid release identity.' }
-          $tag = "v$($env:LEAF_VERSION)-lgg.1-linux-rc.1"
-          $headers = @{ Authorization="Bearer $env:GH_TOKEN"; Accept='application/vnd.github+json'; 'X-GitHub-Api-Version'='2022-11-28' }
-          $api = 'https://api.github.com/repos/lgg/leaf'
-          function Get-Optional([string]$url) {
-            try { Invoke-RestMethod -Headers $headers -Uri $url }
-            catch { if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { return $null }; throw 'GitHub API lookup failed.' }
-          }
-          $main = Invoke-RestMethod -Headers $headers -Uri "$api/branches/main"
-          if ($main.commit.sha -ne $env:GITHUB_SHA) { throw 'Release blocked: build is not current main.' }
-          $names = @('Leaf-linux-x64.deb','Leaf-linux-x64.AppImage','SHA256SUMS.linux.txt')
-          $dir = $env:LEAF_LINUX_PUBLISH
-          $files = @(Get-ChildItem -LiteralPath $dir -File)
-          if ($files.Count -ne 3 -or @(Get-ChildItem -LiteralPath $dir -Directory).Count -ne 0) { throw 'Unexpected Linux artifact inventory.' }
-          $hashes = @{}
-          foreach ($name in $names) {
-            $p = Join-Path $dir $name
-            if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "Missing $name" }
-            $hashes[$name] = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()
-          }
-          $manifest = @(Get-Content -LiteralPath (Join-Path $dir 'SHA256SUMS.linux.txt'))
-          if ($manifest.Count -ne 2) { throw 'Invalid producer manifest.' }
-          foreach ($name in $names[0..1]) {
-            if ($manifest -cnotcontains "$($hashes[$name])  $name") { throw "Producer SHA-256 mismatch: $name" }
-          }
-          $tagRef = Get-Optional "$api/git/ref/tags/$tag"
-          if ($tagRef -and ($tagRef.object.type -ne 'commit' -or $tagRef.object.sha -ne $env:GITHUB_SHA)) {
-            throw 'Release tag already points to another commit. Bump version; never replace an older package.'
-          }
-          $found = @()
-          for ($page=1; ; $page++) {
-            $batch = @((Invoke-RestMethod -Headers $headers -Uri "$api/releases?per_page=100&page=$page") | ForEach-Object { $_ })
-            $found += @($batch | Where-Object { $_.tag_name -ceq $tag })
-            if ($batch.Count -lt 100) { break }
-          }
-          if ($found.Count -gt 1) { throw 'Ambiguous release tag.' }
-          if ($found.Count -eq 0) {
-            $notes = "Unsigned Linux x64 prerelease (Debian .deb and AppImage). Built and tested in a Linux Docker container on the existing Windows self-hosted runner. Producer commit: $env:GITHUB_SHA. SHA-256 manifest included. Manual Linux GUI acceptance remains pending; Windows and macOS releases are independent."
-            $body = @{tag_name=$tag;target_commitish=$env:GITHUB_SHA;name="Leaf $tag — Linux x64";body=$notes;draft=$true;prerelease=$true} | ConvertTo-Json
-            $release = Invoke-RestMethod -Headers $headers -Uri "$api/releases" -Method Post -ContentType 'application/json' -Body $body
-          } else {
-            $release = $found[0]
-            if ($release.draft -and $release.target_commitish -ne $env:GITHUB_SHA) { throw 'Draft belongs to a different commit.' }
-            if (-not $release.draft -and -not $tagRef) { throw 'Published release tag is missing.' }
-          }
-          if (-not $release.id -or -not $release.upload_url) { throw 'Invalid release response.' }
-          function Verify-Asset($asset,[string]$name) {
-            if ($asset.state -ne 'uploaded' -or $asset.digest -cne "sha256:$($hashes[$name])") { throw "Release asset integrity mismatch: $name" }
-            if ($asset.size -ne (Get-Item -LiteralPath (Join-Path $dir $name)).Length) { throw "Release asset size mismatch: $name" }
-          }
-          $upload = $release.upload_url -replace '\{\?name,label\}$',''
-          if ($upload -notmatch '^https://uploads\.github\.com/repos/lgg/leaf/releases/[0-9]+/assets$') { throw 'Unexpected release upload endpoint.' }
-          foreach ($name in $names) {
-            $existing = @($release.assets | Where-Object { $_.name -ceq $name })
-            if ($existing.Count -gt 1) { throw "Ambiguous release asset: $name" }
-            if ($existing.Count -eq 1) { Verify-Asset $existing[0] $name; continue }
-            if (-not $release.draft) { throw 'Published release is incomplete; refusing to mutate it.' }
-            $asset = Invoke-RestMethod -Headers $headers -Uri ($upload + '?name=' + [uri]::EscapeDataString($name)) -Method Post -ContentType 'application/octet-stream' -InFile (Join-Path $dir $name)
-            Verify-Asset $asset $name
-          }
-          $verified = Invoke-RestMethod -Headers $headers -Uri "$api/releases/$($release.id)"
-          if (@($verified.assets).Count -ne 3) { throw 'Unexpected published asset inventory.' }
-          foreach ($name in $names) {
-            $item = @($verified.assets | Where-Object { $_.name -ceq $name })
-            if ($item.Count -ne 1) { throw "Missing verified asset: $name" }
-            Verify-Asset $item[0] $name
-          }
-          if ($verified.draft) {
-            $main = Invoke-RestMethod -Headers $headers -Uri "$api/branches/main"
-            if ($main.commit.sha -ne $env:GITHUB_SHA) { throw 'Main advanced before publication; draft retained.' }
-            $published = Invoke-RestMethod -Headers $headers -Uri "$api/releases/$($release.id)" -Method Patch -ContentType 'application/json' -Body '{"draft":false,"prerelease":true}'
-            if ($published.draft -or -not $published.prerelease) { throw 'Linux prerelease publication failed.' }
-          }
-          $finalRef = Get-Optional "$api/git/ref/tags/$tag"
-          if (-not $finalRef -or $finalRef.object.type -ne 'commit' -or $finalRef.object.sha -ne $env:GITHUB_SHA) { throw 'Published tag provenance mismatch.' }
-          Write-Output "Linux prerelease verified: $tag"
-      - name: Clean isolated publisher output
-        if: always()
-        run: |
-          if ($env:LEAF_LINUX_PUBLISH) { Remove-Item -LiteralPath $env:LEAF_LINUX_PUBLISH -Recurse -Force -ErrorAction SilentlyContinue }
+          retention-days: 1

@@ -36,9 +36,9 @@ test('Tauri capabilities do not enable unrestricted file system APIs', () => {
 test('Tauri and web release identifiers are coherent', () => {
   const config = require('../src-tauri/tauri.conf.json');
   const cargo = fs.readFileSync(path.join(root, 'src-tauri', 'Cargo.toml'), 'utf8');
-  assert.equal(config.version, '1.13.3');
-  assert.match(cargo, /version = "1\.13\.3"/);
-  assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /1\.13\.3-lgg\.1/);
+  assert.equal(config.version, '1.13.4');
+  assert.match(cargo, /version = "1\.13\.4"/);
+  assert.match(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), /1\.13\.4-lgg\.1/);
 });
 
 test('desktop stage creates offline assets without adding web-only service worker', () => {
@@ -72,7 +72,7 @@ test('desktop stage creates offline assets without adding web-only service worke
   assert.ok(dist.includes('id="chk-about-show-startup"'));
   assert.ok(dist.includes('id="about-dialog-version"'));
   assert.ok(dist.includes('const SETTINGS_TAB_NAMES = Array.from('), 'all six settings tabs must be interactive');
-  assert.ok(dist.includes('id="about-dialog-version">v1.13.3-lgg.1'), 'welcome popup must have actual new version');
+  assert.ok(dist.includes('id="about-dialog-version">v1.13.4-lgg.1'), 'welcome popup must have actual new version');
   // Regressions seen in v1.11.1: old native startup defaults forced Welcome
   // back on, and Settings remained visible underneath the popup after restart.
   assert.ok(dist.includes("const ABOUT_STARTUP_KEY = 'leaf-about-startup-explicit-v1'"));
@@ -82,7 +82,7 @@ test('desktop stage creates offline assets without adding web-only service worke
   assert.ok(dist.includes("document.getElementById('settings-overlay').style.display='none';"));
   assert.ok(!dist.includes("aboutStartup.checked = document.body.dataset.leafDesktop === 'true'"));
 
-  assert.ok(dist.includes('id="about-current-version">v1.13.3-lgg.1'), 'Settings About must have current version');
+  assert.ok(dist.includes('id="about-current-version">v1.13.4-lgg.1'), 'Settings About must have current version');
   const popup = dist.slice(dist.indexOf('<!-- About Modal -->'),dist.indexOf('<script>',dist.indexOf('<!-- About Modal -->')));
   assert.ok(popup.includes('original repository') && popup.includes('fork repository'), 'welcome popup credits must not regress');
   assert.ok(!popup.includes('Version, repositories and updates are in Settings'));
@@ -262,7 +262,7 @@ test('Windows CI blocks public binaries until private-path scanning passes', () 
   assert.ok(yaml.includes('node desktop/check-binary.cjs src-tauri/target/release/leaf-desktop.exe'));
   assert.ok(yaml.includes('retention-days: 1'));
   assert.ok(!yaml.includes('pull_request:'));
-  assert.ok(yaml.includes('leaf-runner-ci'));
+  assert.ok(yaml.includes('windows-2022'));
 });
 
 test('binary privacy diagnostic labels reveal no raw host folders', () => {
@@ -277,11 +277,11 @@ test('binary privacy diagnostic labels reveal no raw host folders', () => {
   assert.ok(!categories.join(',').includes('D:'));
 });
 
-test('merged main and trusted desktop branches use the privacy-gated self-hosted Windows runner', () => {
+test('merged main and trusted desktop branches use the privacy-gated GitHub-hosted Windows runner', () => {
   const yaml = fs.readFileSync(path.join(root, '.github/workflows/desktop-windows.yml'), 'utf8').replace(/\r\n/g, '\n');
-  assert.ok(yaml.includes("branches: ['main', 'desktop/**', 'release/**']"));
-  assert.ok(yaml.includes('workflow_dispatch:'));
-  assert.ok(yaml.includes('runs-on: [self-hosted, leaf-runner-ci]'));
+  assert.ok(yaml.includes('workflow_call:'));
+  assert.ok(yaml.includes('workflow_call:'));
+  assert.ok(yaml.includes('runs-on: windows-2022'));
   assert.ok(yaml.includes('permissions:' + String.fromCharCode(10) + '  contents: read'));
   assert.ok(!yaml.includes('actions: write'));
   assert.ok(!yaml.includes('cleanup-known-unsafe-artifacts'));
@@ -340,14 +340,14 @@ test('native save calls are serialized so concurrent file writes cannot use stal
   assert.deepEqual(observed,['save-start','save-end','save-as-start','save-as-end']);
 });
 
-test('privacy-gated smoke-test artifacts remain available for a seven-day manual acceptance window', () => {
+test('privacy-gated smoke-test artifacts remain available for a one-day artifact retention window', () => {
   const yaml = fs.readFileSync(path.join(root,'.github/workflows/desktop-windows.yml'),'utf8');
   const scan = yaml.indexOf('Verify compiled EXE contains no private workstation paths');
   const binary = yaml.indexOf('Retain Windows binary for smoke testing');
   const portable = yaml.indexOf('Retain portable ZIP for smoke testing');
   assert.ok(scan > 0 && binary > scan && portable > scan);
-  assert.match(yaml.slice(binary, portable), /retention-days: 7/);
-  assert.match(yaml.slice(portable), /retention-days: 7/);
+  assert.match(yaml.slice(binary, portable), /retention-days: 1/);
+  assert.match(yaml.slice(portable), /retention-days: 1/);
 });
 
 test('privacy diagnostics report only numeric counts, never workstation paths', () => {
@@ -640,8 +640,8 @@ test('native Windows updater checks prereleases and requires separate download a
   const stage = fs.readFileSync(path.join(root,'desktop','stage.cjs'),'utf8');
   const main = fs.readFileSync(path.join(root,'src-tauri','src','main.rs'),'utf8');
   const updateCss = fs.readFileSync(path.join(root,'desktop','desktop-updater.css'),'utf8');
-  const release = fs.readFileSync(path.join(root,'.github','workflows','windows-preview-release.yml'),'utf8');
-  assert.match(rust, /CURRENT_TAG: &str = "v1\.13\.3-lgg\.1-windows-rc\.1"/);
+  const release = fs.readFileSync(path.join(root,'.github','workflows','desktop-release.yml'),'utf8');
+  assert.match(rust, /CURRENT_TAG: &str = "v1\.13\.4-lgg\.1"/);
   for (const action of ['desktop_check_update','desktop_download_update','desktop_apply_update']) {
     assert.ok(main.includes('desktop_updater::'+action));
     assert.ok(bridge.includes("'"+action+"'"));
@@ -675,13 +675,12 @@ test('native Windows updater checks prereleases and requires separate download a
   assert.ok(stage.includes('desktop-updater.css'));
   assert.ok(updateCss.includes('#desktop-update-panel'));
   assert.ok(!fs.readFileSync(path.join(root,'editor.html'),'utf8').includes('id="desktop-update-panel"'));
-  assert.ok(release.includes('TAG_NAME: v1.13.3-lgg.1-windows-rc.1'));
-  assert.ok(release.includes('Clear release staging directories before downloading'));
-  assert.ok(release.includes("Remove-Item -LiteralPath $folder -Recurse -Force"));
-  assert.equal(release.split('merge-multiple: true').length-1,2);
-  assert.ok(release.includes('Nested artifact folders would hide the actual producer packages'));
-  assert.ok(release.includes('byte-identical to a previously published release'));
-  assert.ok(release.includes('Published release hash is inconsistent with the successful current Windows build.'));
+  assert.ok(release.includes('needs: [web, windows, linux, macos]'));
+  assert.ok(release.includes('python3 desktop/publish-release.py'));
+  const publisher = fs.readFileSync(path.join(root,'desktop','publish-release.py'),'utf8');
+  assert.ok(publisher.includes('Native updater tag does not match release'));
+  assert.ok(publisher.includes('Windows payload matches older release'));
+  assert.ok(publisher.includes('Remote asset digest or size mismatch'));
   assert.doesNotThrow(() => new Function(bridge));
 });
 

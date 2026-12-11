@@ -1,61 +1,42 @@
-name: Leaf desktop macOS universal — self-hosted
+name: Leaf macOS universal
 
 on:
-  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
-# NEVER install or download Rust toolchains or Cargo registry crates on a
-# friend's self-hosted machine. Missing prerequisites must fail safely.
 env:
-  CARGO_NET_OFFLINE: 'true'
-  RUSTUP_AUTO_INSTALL: '0'
-  GIT_TERMINAL_PROMPT: '0'
-  LEAF_DESKTOP_PLATFORM: 'macos'
+  LEAF_DESKTOP_PLATFORM: macos
 
 jobs:
   macos-packages:
     if: github.repository == 'lgg/leaf' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, leaf-runner-macos-ci, macOS]
+    runs-on: macos-15
     timeout-minutes: 120
     defaults:
       run:
         shell: bash
     steps:
-      - name: Mask local work directories
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Rust targets and Tauri CLI
         run: |
-          for key in GITHUB_WORKSPACE RUNNER_WORKSPACE RUNNER_TEMP HOME; do
-            value="${!key:-}"
-            if [ -n "$value" ]; then echo "::add-mask::$value"; fi
-          done
-
-      - name: Require already-installed macOS build tools
-        run: |
-          set -euo pipefail
-          for tool in git node cargo rustc rustup cargo-tauri sips iconutil lipo tar hdiutil codesign xcode-select xcrun shasum; do
-            command -v "$tool" >/dev/null || { echo "::error::Missing preinstalled $tool; no installation attempted"; exit 1; }
-          done
-          xcode-select -p >/dev/null 2>&1 || { echo '::error::Apple developer tools are not selected; no installation attempted'; exit 1; }
-          xcrun --sdk macosx --show-sdk-version >/dev/null 2>&1 || { echo '::error::macOS SDK unavailable; no installation attempted'; exit 1; }
-          for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            rustup target list --installed | grep -Fxq "$target" || { echo "::error::Rust target $target is not preinstalled"; exit 1; }
-          done
-
-      - name: Fetch exact trusted main commit
-        run: |
-          set -euo pipefail
-          git init -q
-          git remote get-url origin >/dev/null 2>&1 || git remote add origin https://github.com/lgg/leaf.git
-          git fetch -q --depth=1 origin "$GITHUB_SHA"
-          git checkout -q --detach FETCH_HEAD
+          rustup update stable
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          npm install --global @tauri-apps/cli@2
 
       - name: Validate editor and Rust source
         run: |
           set -euo pipefail
-          node --test tests/leaf.test.cjs tests/desktop.test.cjs tests/distribution.test.cjs > "$RUNNER_TEMP/leaf-node-tests.log" 2>&1 || { echo "::error::JavaScript tests failed"; exit 1; }
-          node desktop/stage.cjs > "$RUNNER_TEMP/leaf-stage.log" 2>&1 || { echo "::error::Staging failed"; exit 1; }
-          cargo test --manifest-path src-tauri/Cargo.toml > "$RUNNER_TEMP/leaf-rust-tests.log" 2>&1 || { echo "::error::Rust tests failed"; exit 1; }
+          node --test tests/leaf.test.cjs tests/desktop.test.cjs tests/distribution.test.cjs
+          node desktop/stage.cjs
+          cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Generate native macOS icon with built-in Apple tools
         run: |
@@ -75,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           # Uses ad-hoc Apple signature ("-"), not an identity certificate or notarization.
-          cargo tauri build --ci --target universal-apple-darwin --bundles app,dmg --config src-tauri/tauri.macos.conf.json > "$RUNNER_TEMP/leaf-mac-bundle.log" 2>&1 || { echo "::error::macOS packaging failed; diagnostics remain on runner"; exit 1; }
+          tauri build --ci --target universal-apple-darwin --bundles app,dmg --config src-tauri/tauri.macos.conf.json
           root=src-tauri/target/universal-apple-darwin/release/bundle
           test -d "$root/macos/Leaf.app" || { echo "::error::Missing universal .app"; exit 1; }
           appbin="$root/macos/Leaf.app/Contents/MacOS/leaf-desktop"
@@ -98,4 +79,4 @@ jobs:
           name: leaf-macos-universal-release-candidate
           path: release-assets/*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1

@@ -4,6 +4,12 @@
 
 - Add an opt-in internal EN/RU physical keyboard layout, configurable by recording a shortcut, with a hideable floating language switcher and independent vertical/horizontal placement. Preserve normal system input when disabled and use Leaf's existing document history for remapped text.
 
+## v1.13.4-lgg.1 — 2026-12-11 (Cross-platform CI and packaging)
+
+- Move all CI and packaging to standard GitHub-hosted Windows, Ubuntu and macOS runners.
+- Publish one verified multi-platform prerelease with six packages and a combined SHA-256 manifest. Keep the existing per-user installer and opt-in updater.
+- Manual GUI acceptance and signing/notarization remain separate from automated packaging.
+
 ## v1.13.3-lgg.1 — 2026-12-03 (Document and recovery safety)
 
 - Treat an IME composition as a document-owned undo transaction and ignore stale composing input after switching tabs. Cancel resize operations when pane ownership changes.

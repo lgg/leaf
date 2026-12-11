@@ -1,58 +1,33 @@
-name: Leaf desktop Windows — self-hosted
+name: Leaf Windows x64
 
 on:
-  push:
-    # Build the exact merged production tree, not only a pre-merge preview.
-    branches: ['main', 'desktop/**', 'release/**']
-    paths-ignore:
-      - '.github/workflows/desktop-linux.yml'
-  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: leaf-desktop-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   windows-desktop:
 
     if: github.repository == 'lgg/leaf'
-    runs-on: [self-hosted, leaf-runner-ci]
+    runs-on: windows-2022
     timeout-minutes: 90
     defaults:
       run:
         shell: powershell
     steps:
-      - name: Mask local directories before commands
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Set up stable Rust
         run: |
-          foreach ($key in @('GITHUB_WORKSPACE','RUNNER_WORKSPACE','RUNNER_TEMP','USERPROFILE','LOCALAPPDATA','APPDATA','TEMP','TMP')) {
-            $value = [Environment]::GetEnvironmentVariable($key)
-            if ($value -and $value.Length -gt 2) { Write-Output "::add-mask::$value" }
-          }
-
-      - name: Verify preinstalled tools (no installations)
-        run: |
-          foreach ($tool in @('git','node','cargo','rustc')) {
-            if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
-              throw "Missing preinstalled tool: $tool. No installation attempted."
-            }
-            Write-Output "$tool is available"
-          }
-          node --version
-          rustc --version
-          cargo --version
-
-      - name: Fetch only this trusted repository commit (quiet)
-        run: |
-          git init -q 2>$null
-          if ($LASTEXITCODE -ne 0) { throw "Git initialization failed." }
-          if (-not (git remote)) { git remote add origin https://github.com/lgg/leaf.git }
-          git fetch -q --depth=1 origin $env:GITHUB_SHA 2>$null
-          if ($LASTEXITCODE -ne 0) { throw "Git fetch failed." }
-          git checkout -q --detach FETCH_HEAD 2>$null
-          if ($LASTEXITCODE -ne 0) { throw "Git checkout failed." }
+          rustup update stable
+          if ($LASTEXITCODE -ne 0) { throw 'Rust setup failed' }
+          rustup default stable
+          if ($LASTEXITCODE -ne 0) { throw 'Rust setup failed' }
 
       - name: Run JavaScript regression tests and stage desktop
         run: |
@@ -243,7 +218,7 @@ jobs:
           name: leaf-windows-user-setup
           path: src-tauri/target/release/Leaf-windows-x64-setup.exe
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
       - name: Retain Windows binary for smoke testing (not a release)
         uses: actions/upload-artifact@v4
@@ -251,7 +226,7 @@ jobs:
           name: leaf-windows-smoke-test
           path: src-tauri/target/release/leaf-desktop.exe
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
       - name: Retain portable ZIP for smoke testing (not a release)
         uses: actions/upload-artifact@v4
@@ -259,4 +234,4 @@ jobs:
           name: leaf-windows-portable-smoke-test
           path: src-tauri/target/release/leaf-desktop-portable.zip
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1

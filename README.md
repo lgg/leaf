@@ -7,14 +7,15 @@
 **Just write.**
 
 A distraction-free Markdown and plain-text editor.<br>
-Offline-capable in your browser, on mobile, and on Windows and Linux.
+Offline-capable in your browser, on mobile, and on Windows, Linux and macOS.
 
 [![Open Leaf in your browser](https://img.shields.io/badge/OPEN%20WEB%20EDITOR-8b6e4e?style=for-the-badge&logo=googlechrome&logoColor=white)](https://lgg.github.io/leaf/editor.html)
 [![Windows downloads](https://img.shields.io/badge/WINDOWS-454545?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/lgg/leaf/releases)
+[![macOS downloads](https://img.shields.io/badge/MACOS-454545?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/lgg/leaf/releases)
 [![Linux downloads](https://img.shields.io/badge/LINUX-454545?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/lgg/leaf/releases)
 
-![Fork version v1.13.3-lgg.1](https://img.shields.io/badge/version-v1.13.3--lgg.1-8b6e4e)
-![Platform web, PWA, Windows and Linux](https://img.shields.io/badge/platform-web%20%2F%20PWA%20%2F%20Windows%20%2F%20Linux-555)
+![Fork version v1.13.4-lgg.1](https://img.shields.io/badge/version-v1.13.4--lgg.1-8b6e4e)
+![Platform web, PWA, Windows, Linux and macOS](https://img.shields.io/badge/platform-web%20%2F%20PWA%20%2F%20Windows%20%2F%20Linux%20%2F%20macOS-555)
 ![Offline capable](https://img.shields.io/badge/offline-yes-3a6640)
 
 [Downloads](#downloads) · [Web & PWA](#web-editor-and-mobile-pwa) · [Settings](#settings-six-tabs-and-separate-typography) · [Desktop](#desktop-edition--tauri-v2) · [Features](#editor-features-shared-across-browser-pwa-and-desktop) · [Changelog](CHANGELOG.md)
@@ -34,9 +35,9 @@ Leaf is a focused, offline-capable Markdown and plain-text editor. It runs as a 
 | Web / PWA | Available | [Open the editor](https://lgg.github.io/leaf/editor.html) or install it from your browser |
 | Windows 10/11 x64 | Published prerelease | [GitHub Releases](https://github.com/lgg/leaf/releases) — Portable ZIP or per-user Setup EXE |
 | Linux x64 | Published prerelease | [GitHub Releases](https://github.com/lgg/leaf/releases) — DEB or AppImage |
-| macOS Intel / Apple Silicon | Build pending | Universal APP / DMG workflow prepared; no published macOS package yet |
+| macOS Intel / Apple Silicon | Automated prerelease target | [GitHub Releases](https://github.com/lgg/leaf/releases) — universal DMG or APP archive (when published) |
 
-The Windows and Linux downloads for v1.13.3 are independently built, tested and published on the existing self-hosted Windows runner; Linux is built inside Docker. Each platform release includes a SHA-256 manifest. Desktop downloads are unsigned prereleases; automated tests have passed, but [manual GUI acceptance](https://github.com/lgg/leaf/issues/11) is still open.
+The unified v1.13.4 release pipeline builds Windows, Linux and universal macOS on standard GitHub-hosted runners. All six packages must pass automated checks before an unsigned prerelease is published with SHA-256 checksums. [Manual GUI acceptance](https://github.com/lgg/leaf/issues/11) remains separate.
 
 - **Windows:** unzip the Portable ZIP and launch `leaf-desktop.exe`, or run the per-user Setup EXE. Microsoft Edge WebView2 Runtime is required.
 - **Linux:** install the DEB with `sudo apt install ./Leaf-linux-x64.deb` on a compatible Debian-based distribution, or use `chmod +x Leaf-linux-x64.AppImage` followed by `./Leaf-linux-x64.AppImage`. A compatible WebKitGTK runtime is required; AppImage launch may also require FUSE support.
@@ -81,11 +82,11 @@ Leaf desktop uses the **same editor** with a small, separate Rust/Tauri layer. T
 - Web/email links in Markdown previews open in the OS default application; unsafe link schemes are rejected.
 - File operations are restricted to text extensions and exposed through explicit native commands. The browser/PWA remains sandboxed.
 
-**Limits:** Windows and Linux x64 are available as unsigned prereleases; macOS is pending its first successful build. The built-in updater is Windows-only and verifies official GitHub HTTPS downloads and SHA-256, not a publisher's digital signature. Linux updates are downloaded manually from GitHub Releases. No forced updates or separate signed Tauri updater are planned.
+**Limits:** Desktop releases are previews; macOS is ad-hoc signed, not notarized. The built-in updater is Windows-only and verifies official GitHub HTTPS downloads and SHA-256, not a publisher's digital signature. Linux updates are downloaded manually from GitHub Releases. No forced updates or separate signed Tauri updater are planned.
 
 ### Build with already-provisioned Windows tools
 
-Windows and Linux desktop CI use the existing self-hosted Windows runner `leaf-runner-ci`. Windows builds use preinstalled tools; Linux builds use a Linux Docker container with build dependencies isolated inside the image. No tools are installed on the Windows host. The macOS workflow uses a separate self-hosted runner `leaf-runner-macos-ci` and requires all tooling and offline caches to be prepared in advance. GitHub Pages deployment is handled by GitHub.
+Desktop CI runs on GitHub-hosted Windows 2022, Ubuntu 24.04 and macOS 15. The native toolchains and platform dependencies are prepared on disposable hosted machines. GitHub Pages deployment is handled by GitHub.
 
 For manual builds, with Node.js, Rust/Cargo, Microsoft C++ build tools and Windows WebView2 prerequisites already present:
 
@@ -98,7 +99,7 @@ cargo build --release --manifest-path src-tauri/Cargo.toml
 
 The Windows executable is produced under the Rust target output (not committed). CI remaps local Rust/Cargo source directories and rejects generated executables that still expose user or runner paths (including UTF-16). A fail-closed, length-preserving sanitizer can redact **one** unambiguous Rust `.rs` source-location string from unsigned PE read-only data; it refuses ambiguous paths, executable code sections and signed files. The independent strict binary privacy scan must still pass after this step. Treat test artifacts as unaccepted previews until the manual Windows GUI checklist is complete. CI uses built-in Windows PowerShell to produce a portable ZIP and a separate unsigned graphical installer compiled with the already-present .NET Framework C# compiler. The installer verifies an embedded SHA-256 fingerprint before copying the app into the user's local application data, adding a Start menu shortcut and registering user-scoped uninstall. Neither new system tools nor an administrative installation are required. NSIS/MSI packaging is intentionally out of scope. The desktop staging directory and generated Windows icon are ignored by Git.
 
-Windows builds may download Cargo dependency crates but never install or upgrade host tools. Linux CI builds both DEB and AppImage, checks package architecture and hashes, and publishes an independent Linux prerelease after successful tests. See [the release matrix](https://github.com/lgg/leaf/blob/main/docs/RELEASE_MATRIX.md) for workflow details.
+The unified workflow tests and packages all three platforms, validates exact-build artifacts, and publishes one prerelease after all jobs succeed. See the release matrix for details.
 
 ## Editor features shared across browser, PWA and desktop
 
@@ -118,7 +119,7 @@ For deeper implementation notes, see [desktop architecture](docs/DESKTOP.md), [s
 
 ## Verification and release policy
 
-Run `node --test tests/leaf.test.cjs tests/desktop.test.cjs tests/distribution.test.cjs` to exercise dependency-free web, desktop and distribution checks. Windows and Linux CI also run native Rust tests and produce release packages. A successful build does **not** replace manual checks of OS dialogs, disk conflicts, recovery, split views, typography and installer behavior. Independent platform prereleases require verified artifacts; a stable multi-platform release remains gated on [manual acceptance #11](https://github.com/lgg/leaf/issues/11).
+Run `node --test tests/leaf.test.cjs tests/desktop.test.cjs tests/distribution.test.cjs` to exercise dependency-free web, desktop and distribution checks. All three desktop CI jobs also run native Rust tests and produce release packages. A successful build does **not** replace manual checks of OS dialogs, disk conflicts, recovery, split views, typography and installer behavior. Unified prereleases require verified artifacts; a stable multi-platform release remains gated on [manual acceptance #11](https://github.com/lgg/leaf/issues/11).
 
 ## Credits
 
