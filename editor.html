@@ -2862,14 +2862,16 @@ async function saveFile() {
 }
 
 // When opening a file, try to get a file handle so we can save back to it
-function showWebDocument(name,text,handle){
+function showWebDocument(name,text,handle,refreshTab=null){
   // Commit an active IME and reconcile late input before deciding whether
   // its blank tab is reusable. An unsaved deletion also owns a document.
   if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
   if(typeof saveActiveTabState==='function')saveActiveTabState();
   const active=getActiveTab();
   // Never reuse an empty file, readonly help, or a dirty blank draft.
-  if(!active||active.readonly||active.webSavePending||active.handle||active.webOpened||active.name!=='untitled.txt'||isDirty||editor.value!==''){
+  if(refreshTab){
+    if(active!==refreshTab||active.readonly||active.dirty||active.webSavePending)return false;
+  }else if(!active||active.readonly||active.webSavePending||active.handle||active.webOpened||active.name!=='untitled.txt'||isDirty||editor.value!==''){
     if(newTab()===false)return false;
   }
   const tab=getActiveTab();
@@ -2908,7 +2910,21 @@ async function openFileWithHandle() {
       const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
       if(webSaveInProgress){workspaceNotice('A document is being saved. Retry opening after it finishes.');return true;}
       const existing=await findWebHandleOwner(handle,null);
-      if(existing){switchTab(existing.id);return true;}
+      if(existing){
+        // Reconcile late editor input even when this tab was already focused.
+        if(typeof saveActiveTabState==='function')saveActiveTabState();
+        switchTab(existing.id);
+        const previous=existing.webDiskBytes;
+        const changed=!previous||previous.length!==bytes.length||previous.some((byte,i)=>byte!==bytes[i]);
+        if(changed){
+          if(existing.dirty){workspaceNotice('File changed outside Leaf. Unsaved edits remain intact; export a separate copy.');}
+          else if(showWebDocument(file.name,text,handle,existing)!==false){
+            existing.webDiskBytes=bytes;
+            workspaceNotice('Updated this clean tab from the current file on disk.');
+          }
+        }
+        return true;
+      }
       if(webSaveInProgress){workspaceNotice('A document is being saved. Retry opening after it finishes.');return true;}
       if(showWebDocument(file.name,text,handle)!==false)getActiveTab().webDiskBytes=bytes;
       return true;
