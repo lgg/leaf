@@ -717,7 +717,9 @@ test('native runtime identity hides Windows update UI/commands on Linux and macO
   assert.ok(bridge.includes("platform === 'macos'"));
   assert.ok(bridge.includes("platform === 'linux'"));
   assert.ok(bridge.includes("if (platform === 'windows') return checkUpdates(true)"));
-  assert.ok(bridge.includes("if (platform === 'windows') {\n      setTimeout"));
+  const startupCheck=bridge.slice(bridge.indexOf('  // One lightweight check after restoration'),bridge.indexOf('  async function registerCloseProtection()'));
+  assert.ok(startupCheck.includes('if(startupRestore)await startupRestore;'));
+  assert.ok(startupCheck.includes("platform === 'windows'&&!restoring&&!closing"));
   assert.ok(stage.includes('data-leaf-platform="'));
   assert.ok(stage.includes(':not([data-leaf-platform="windows"]) #about-desktop-update-slot'));
 });
@@ -967,9 +969,9 @@ test('updater freezes editor and waits for accepted saves before recovery and ha
     const invoke=async(command)=>{order.push(command)};
     const tauri={window:{getCurrentWindow:()=>({close:async()=>{order.push('close');assert.equal(body.inert,true)}})}};
     const getState=new Function('installButton','document','confirm','saveQueue','flushSession','invoke','tauri','order',
-      "let downloadedUpdate={mode:'portable',tag:'test'},closing=false,restoring=false,nativeOpenPending=false,updateApproved=false,updateStatus=null;"+
+      "let downloadedUpdate={mode:'portable',tag:'test'},closing=false,restoring=false,nativeOpenPending=false,updateApproved=false,updateStatus=null,downloadButton={hidden:true,disabled:true};"+
       "function saveActiveTabState(){order.push('snapshot')}function leaveDocumentComposition(){order.push('composition')}"+
-      bridge.slice(start,end)+";return ()=>({closing,updateApproved});")(
+      bridge.slice(start,end)+";return ()=>({closing,updateApproved,downloadedUpdate,downloadButton});")(
         button,{body},()=>true,queue,async()=>{order.push('flush');if(failRecovery)throw Error('recovery failed')},invoke,tauri,order);
     const pending=install();
     assert.equal(body.inert,true);
@@ -982,6 +984,8 @@ test('updater freezes editor and waits for accepted saves before recovery and ha
       assert.equal(body.inert,false);
       assert.equal(button.disabled,false);
       assert.equal(getState().updateApproved,false);
+      assert.equal(getState().downloadedUpdate,null);
+      assert.equal(getState().downloadButton.hidden,false);
     }else{
       assert.deepEqual(order,['composition','snapshot','flush','desktop_apply_update','close']);
       assert.equal(getState().updateApproved,true);

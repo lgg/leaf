@@ -429,6 +429,7 @@
         // Include separate conflict backups without deleting original browser data.
         const backupCopies = typeof availableWorkspaceRecoveries === 'function'
           ? availableWorkspaceRecoveries() : [];
+        let deferredDrafts=0;
         for (const tab of primaryRestored?tabs:[]) {
           tab.nativePath = null;
           tab.nativeRev = null;
@@ -441,8 +442,8 @@
           try {
             const payload = JSON.parse(backup.raw);
             for (const oldTab of payload.tabs || []) {
-              if (tabs.length >= 60) break;
               if (!oldTab || oldTab.readonly || typeof oldTab.content !== 'string') continue;
+              if(tabs.length>=60){deferredDrafts++;continue;}
               const name = typeof oldTab.name === 'string' ? oldTab.name : 'recovery.md';
               const signature = [name, oldTab.content].join('\u0000');
               if (signatures.has(signature)) continue;
@@ -463,7 +464,10 @@
           renderTabs();
           workspaceNotice('Older desktop drafts were recovered from browser storage' +
             (importedBackups ? ' (plus ' + importedBackups + ' separate backup tabs)' : '') +
-            '. Use Save As to choose their file locations.');
+            '. Use Save As to choose their file locations.'+
+            (deferredDrafts?' '+deferredDrafts+' additional legacy drafts remain in browser storage because the native tab limit was reached.':''));
+        }else if(deferredDrafts){
+          workspaceNotice('Additional legacy drafts remain in browser storage; the native tab limit was reached.');
         }
       }
       if (data.tabs && data.tabs.length) {

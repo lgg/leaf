@@ -4932,6 +4932,7 @@ let browserWorkspaceRevision=null;
 let workspaceSaveInFlight=null,latestBrowserSnapshot=null;
 let storageWarningShown=false;
 let browserWorkspaceRestoring=true;
+let browserWorkspaceWriteBlocked=false;
 let browserRecoveryBusy=false;
 
 function workspaceSnapshot() {
@@ -5038,7 +5039,10 @@ function createWorkspaceStore(db) {
         const primary=store.get('primary');
         primary.onsuccess=()=>{
           const previous=primary.result;
-          if(previous)store.put({...previous,key:'history:'+revision+':primary',savedAt});
+          if(previous){
+            const key=validWorkspace(previous.workspace)?'history:'+revision+':primary':'evidence:'+revision+':primary';
+            store.put({...previous,key,savedAt});
+          }
           // Do not discard the current window's draft if primary belongs to another window.
           if(!previous||!sameWorkspace(previous.workspace,live))store.put(record('history:'+revision+':live',live,revision+':live',savedAt));
           store.put(record('primary',chosen.result.workspace,revision,savedAt));
@@ -5119,7 +5123,7 @@ function legacyWorkspaceRecords(){
 function persistWorkspace() {
   if(typeof isLeafNativeDesktop==='function'&&isLeafNativeDesktop())return Promise.resolve(false);
   clearTimeout(workspaceSaveTimer);workspaceSaveTimer=null;workspaceFirstEditAt=0;
-  if(browserWorkspaceRestoring||browserRecoveryBusy||!browserWorkspaceStore)return Promise.resolve(false);
+  if(browserWorkspaceRestoring||browserRecoveryBusy||browserWorkspaceWriteBlocked||!browserWorkspaceStore)return Promise.resolve(false);
   latestBrowserSnapshot=workspaceSnapshot();
   if(!workspaceSaveInFlight){
     workspaceSaveInFlight=Promise.resolve().then(async()=>{
@@ -5150,7 +5154,7 @@ function scheduleWorkspaceSave() {
     if(nativeWorkspaceScheduler)nativeWorkspaceScheduler();
     return;
   }
-  if(browserWorkspaceRestoring||browserRecoveryBusy)return;
+  if(browserWorkspaceRestoring||browserRecoveryBusy||browserWorkspaceWriteBlocked)return;
   const now=Date.now();
   if(!workspaceFirstEditAt)workspaceFirstEditAt=now;
   clearTimeout(workspaceSaveTimer);
@@ -5250,14 +5254,14 @@ document.getElementById('btn-recover-workspace').addEventListener('click',async(
   try{
     clearTimeout(workspaceSaveTimer);
     if(workspaceSaveInFlight&&!(await workspaceSaveInFlight))throw new Error('Pending recovery save failed');
-    const rows=await browserWorkspaceStore.list();
-    const selected=rows.length?await browserWorkspaceStore.get(rows[0].key):null;
-    if(!selected||!validWorkspace(selected.workspace)){workspaceNotice('No valid separate recovery copy is available.');return;}
+    const selected=await latestValidWorkspaceBackup(browserWorkspaceStore);
+    if(!selected){workspaceNotice('No valid separate recovery copy is available.');return;}
     if(!confirm('Restore the most recent recovery copy from '+new Date(selected.savedAt).toLocaleString()+'? Your current workspace will be preserved separately.'))return;
     if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
     const result=await browserWorkspaceStore.restore(selected,workspaceSnapshot(),nextWorkspaceRevision(),new Date().toISOString());
     browserWorkspaceRevision=result.revision;
-    if(!restoreWorkspace(result.workspace))throw new Error('Recovery committed but could not be displayed; reload');
+    if(!restoreWorkspace(result.workspace)){browserWorkspaceWriteBlocked=true;throw new Error('Recovery committed but could not be displayed; reload');}
+    browserWorkspaceWriteBlocked=false;
     workspaceNotice('Recovered draft restored. The previous workspace is stored as a separate backup.');
     document.getElementById('settings-overlay').style.display='none';
   }catch(_){workspaceNotice('Recovery could not complete. Your stored drafts are preserved; export before closing.');}
@@ -5279,6 +5283,14 @@ document.getElementById('btn-delete-recovery').addEventListener('click',async()=
   finally{browserRecoveryBusy=false;refreshRecoveryControl();scheduleWorkspaceSave();}
 });
 
+async function latestValidWorkspaceBackup(store){
+  const backups=await store.list();
+  for(const backup of backups){
+    const record=await store.get(backup.key);
+    if(record&&validWorkspace(record.workspace))return record;
+  }
+  return null;
+}
 async function initializeBrowserWorkspace(){
   document.body.inert=true;
   try{
@@ -5289,17 +5301,16 @@ async function initializeBrowserWorkspace(){
       await store.migrate(legacyWorkspaceRecords());
     }
     const primary=await store.get('primary');
-    if(primary){
-      if(!validWorkspace(primary.workspace)||!restoreWorkspace(primary.workspace))throw new Error('Invalid primary recovery workspace');
-      browserWorkspaceRevision=primary.revision;
-    }else{
-      const backups=await store.list();
-      if(backups.length){
-        const record=await store.get(backups[0].key);
-        if(record&&validWorkspace(record.workspace))restoreWorkspace(record.workspace);
-      }
-    }
     browserWorkspaceStore=store;
+    if(primary){
+      if(!validWorkspace(primary.workspace)||!restoreWorkspace(primary.workspace)){
+        browserWorkspaceWriteBlocked=true;
+        workspaceNotice('Primary recovery data is damaged. It is preserved. Restore a separate backup from Settings or export new drafts.');
+      }else browserWorkspaceRevision=primary.revision;
+    }else{
+      const record=await latestValidWorkspaceBackup(store);
+      if(record&&!restoreWorkspace(record.workspace))browserWorkspaceWriteBlocked=true;
+    }
     refreshRecoveryControl();
   }catch(_){
     workspaceNotice('Browser recovery could not initialize. Existing recovery data was not replaced. Export your documents before closing.');
@@ -5307,7 +5318,7 @@ async function initializeBrowserWorkspace(){
     browserWorkspaceRestoring=false;document.body.inert=false;
     checkJustWrite();if(justWriteActive)renderTabs();
     if(!isLeafMobile())editor.focus();
-    if(browserWorkspaceStore&&browserWorkspaceRevision===null&&tabs.some(tab=>!tab.readonly&&(tab.dirty||tab.content)))persistWorkspace();
+    if(browserWorkspaceStore&&!browserWorkspaceWriteBlocked&&browserWorkspaceRevision===null&&tabs.some(tab=>!tab.readonly&&(tab.dirty||tab.content)))persistWorkspace();
   }
 }
 

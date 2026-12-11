@@ -101,7 +101,8 @@ test('ZIP export keeps Unicode text and avoids duplicate Markdown filenames', as
 
 function workspaceStoreForTest(){
   const source=between('function createWorkspaceStore(db)', 'function openBrowserWorkspaceDatabase()');
-  const create=new Function(source+';return createWorkspaceStore;')();
+  const validate=between('function validWorkspace(data)', '// Read legacy localStorage');
+  const create=new Function(source+validate+';return createWorkspaceStore;')();
   const data=new Map();
   let queue=Promise.resolve(),failNext=false;
   const db={
@@ -2087,4 +2088,15 @@ test('unchanged transactional snapshots retain their existing durable revision',
   await store.save(null,'writer:a',recoveryDraft('A'),'a1','2026-12-11T00:00:00Z');
   const second=await store.save('a1','writer:a',recoveryDraft('A'),'a2','2026-12-11T00:01:00Z');
   assert.equal(second.revision,'a1');assert.equal(data.get('primary').revision,'a1');
+});
+
+test('damaged primary is preserved as evidence when an independent valid backup is restored',async()=>{
+  const {store,data}=workspaceStoreForTest();
+  data.set('primary',{key:'primary',revision:'corrupt',workspace:{tabs:'invalid'},savedAt:'2026-12-11T00:00:00Z'});
+  await store.save(null,'writer:other',recoveryDraft('valid backup'),'other','2026-12-11T00:01:00Z');
+  const chosen=await store.get('writer:other');
+  await store.restore(chosen,recoveryDraft('live'),'repaired','2026-12-11T00:02:00Z');
+  assert.equal(data.get('primary').workspace.tabs[0].content,'valid backup');
+  assert.equal(data.get('evidence:repaired:primary').workspace.tabs,'invalid');
+  assert.ok(!(await store.list()).some(row=>row.key.startsWith('evidence:')));
 });

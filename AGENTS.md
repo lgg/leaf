@@ -19,3 +19,7 @@ These rules apply to human and automated contributors throughout the repository.
 ## Release definition of done
 
 All automated regression tests and platform-native tests pass for one exact commit; each release artifact is built on a standard GitHub-hosted runner and verified before publication. Publish only the full matrix with SHA-256 checksums. Do not label an unsigned/non-notarized preview stable or claim GUI acceptance without real-device evidence. See [release matrix](docs/RELEASE_MATRIX.md) and [audit ledger](docs/QUALITY_AUDIT.md).
+
+## Staged audit discipline
+
+When several audit passes are planned, keep all changes on one audit branch. Do not open a PR or push main until the accumulated code work is complete and the user approves the final CI pass. Run available isolated regressions against the actual candidate, and record which runtime or OS checks have not been executed. A code patch or a mock transaction is not equivalent to a native compilation, GUI run, or browser-engine migration test. Review newly introduced failure paths and resource limits as rigorously as older code.
