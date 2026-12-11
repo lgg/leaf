@@ -199,6 +199,11 @@ pub(crate) async fn desktop_apply_update(app: tauri::AppHandle, tag: String) -> 
             .creation_flags(CREATE_NO_WINDOW)
             .spawn().map_err(|_| "Cannot launch the update handoff helper.")?;
         *guard=None;
+        drop(guard);
+        // The frontend has frozen edits and flushed the recovery snapshot.
+        // Once the helper is waiting on this process, exit as part of the same
+        // handoff, rather than asking the renderer to attempt another close.
+        app.exit(0);
         Ok(())
         }).await.map_err(|_| "Update handoff interrupted.".to_string())?
     }
