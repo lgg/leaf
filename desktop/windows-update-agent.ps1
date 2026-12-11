@@ -38,8 +38,29 @@ function CompareVersion($a, $b) {
   }
   return 0
 }
-function Sha256([string]$file) {
-  return (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+function Sha256([string]$file, [long]$expectedSize = -1) {
+  $stream = [IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+  try {
+    if ($stream.Length -gt $maxAssetSize -or ($expectedSize -ge 0 -and $stream.Length -ne $expectedSize)) { Fail 'Update file size is invalid.' }
+    return (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash.ToLowerInvariant()
+  } finally { $stream.Dispose() }
+}
+function TestCachedAsset([string]$file,[string]$hash,[long]$size) {
+  try { return (Sha256 $file $size) -ceq $hash } catch { return $false }
+}
+function CopyPortableEntry($entry,$dest) {
+  $source = $entry.Open()
+  $buffer = New-Object byte[] 65536
+  $total = 0L
+  try {
+    while (($n = $source.Read($buffer,0,$buffer.Length)) -gt 0) {
+      $total += $n
+      if ($total -gt $maxAssetSize -or $total -gt $entry.Length) { Fail 'Portable executable exceeds its declared size.' }
+      $dest.Write($buffer,0,$n)
+    }
+    if ($total -ne $entry.Length) { Fail 'Portable executable size does not match the archive.' }
+    $dest.Flush($true)
+  } finally { $source.Dispose() }
 }
 function FileNameForMode([string]$mode) {
   if ($mode -eq 'installed') { return 'Leaf-Windows-10-11-x64-Setup.exe' }
@@ -183,6 +204,16 @@ if ($Mode -eq 'SelfTest') {
     [IO.File]::WriteAllText($readyMarker,'ready')
     if (-not (WaitForPortableReady $liveProcess $readyMarker 1)) { Fail 'Valid readiness signal rejected.' }
   } finally { Remove-Item -LiteralPath $readyMarker -Force -ErrorAction SilentlyContinue }
+  $hashFile = Join-Path ([IO.Path]::GetTempPath()) ('.leaf-test-hash-' + [Guid]::NewGuid().ToString('N'))
+  try {
+    [IO.File]::WriteAllBytes($hashFile,[byte[]]@(65,66,67))
+    $knownHash = 'b5d4045c3f466fa91fe2cc6abe79232a1a57cdf104f7a26e716e0a1e2789df78'
+    if (-not (TestCachedAsset $hashFile $knownHash 3)) { Fail 'Valid cached asset rejected.' }
+    if (TestCachedAsset $hashFile $knownHash 2) { Fail 'Cached asset with invalid size accepted.' }
+    if (TestCachedAsset $hashFile ('0' * 64) 3) { Fail 'Cached asset with invalid hash accepted.' }
+    $maxAssetSize = 2
+    if (TestCachedAsset $hashFile $knownHash 3) { Fail 'Oversized cached asset accepted.' }
+  } finally { Remove-Item -LiteralPath $hashFile -Force -ErrorAction SilentlyContinue }
   Write-Output 'Updater self-tests passed.'
   exit 0
 }
@@ -207,12 +238,12 @@ if ($Mode -eq 'Check' -or $Mode -eq 'Download') {
     $final = Join-Path $CacheFolder $item.assetName
     $temp = Join-Path $CacheFolder ('.leaf-download-' + [Guid]::NewGuid().ToString('N'))
     try {
-      if (-not (Test-Path -LiteralPath $final -PathType Leaf) -or (Sha256 $final) -ne $item.sha256) {
+      if (-not (TestCachedAsset $final $item.sha256 $item.bytes)) {
         DownloadAsset $client $item.assetUrl $temp $item.sha256 $item.bytes
         if (Test-Path -LiteralPath $final) { Remove-Item -LiteralPath $final -Force }
         Move-Item -LiteralPath $temp -Destination $final
       }
-      if ((Sha256 $final) -ne $item.sha256) { Fail 'Cached update hash mismatch.' }
+      if (-not (TestCachedAsset $final $item.sha256 $item.bytes)) { Fail 'Cached update hash or size mismatch.' }
       Write-Output (ConvertTo-Json -InputObject @{tag=$item.tag;mode=$item.mode;path=$final;sha256=$item.sha256;bytes=$item.bytes} -Compress)
     } finally { if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force } }
   } finally { $client.Dispose() }
@@ -240,9 +271,8 @@ if ($Mode -eq 'Apply') {
         if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -cne 'leaf-desktop.exe') { Fail 'Portable archive has unexpected contents.' }
         $entry = $archive.Entries[0]
         if ($entry.Length -lt 1024 -or $entry.Length -gt $maxAssetSize) { Fail 'Portable executable has invalid size.' }
-        $source = $entry.Open()
         $dest = [IO.File]::Open($staged,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-        try { $source.CopyTo($dest); $dest.Flush($true) } finally { $source.Dispose(); $dest.Dispose() }
+        try { CopyPortableEntry $entry $dest } finally { $dest.Dispose() }
         if (-not (Test-Path -LiteralPath $Target -PathType Leaf)) { Fail 'Original portable EXE is missing.' }
         $oldHash = Sha256 $Target
         $newHash = Sha256 $staged
