@@ -124,12 +124,72 @@
 
   // Register the native storage adapter before session recovery begins.
   registerNativeWorkspaceScheduler(scheduleSession);
-  const legacyRecoveryButton = document.getElementById('btn-recover-workspace');
-  if (legacyRecoveryButton) legacyRecoveryButton.addEventListener('click', event => {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    workspaceNotice('Desktop drafts are restored from the native session.');
-  }, true);
+  // Explicit recovery stays available after the one-time startup migration.
+  // Never delete or mark a legacy source consumed merely because a tab was opened.
+  function legacyDraftChoices(records, documents) {
+    const seen=new Map();
+    function add(name,content){
+      let bodies=seen.get(name);
+      if(!bodies){bodies=new Set();seen.set(name,bodies);}
+      if(bodies.has(content))return false;
+      bodies.add(content);return true;
+    }
+    for(const tab of documents)if(!tab.readonly)add(tab.name,tab.content);
+    const choices=[];
+    for(const record of records){
+      for(const tab of record.workspace?.tabs||[]){
+        if(!tab||tab.readonly||typeof tab.content!=='string')continue;
+        const name=typeof tab.name==='string'?tab.name:'recovery.md';
+        const content=tab.content.replace(/\r\n?/g,'\n');
+        if(add(name,content))choices.push({name,content,label:typeof tab.label==='string'?tab.label:name});
+      }
+    }
+    return choices;
+  }
+  function recoverLegacyDraft(){
+    if(restoring||closing||nativeOpenPending||tabs.some(tab=>tab.nativeSavePending))return false;
+    try{
+      if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+      saveActiveTabState();
+      if(!canAddDocumentTab())return false;
+      const choices=legacyDraftChoices(legacyWorkspaceRecords(),tabs);
+      if(!choices.length){workspaceNotice('No additional legacy draft is available.');return false;}
+      let page=0;
+      const size=20;
+      while(true){
+        const entries=choices.slice(page*size,(page+1)*size);
+        const lines=entries.map((tab,i)=>(i+1)+'. '+tab.name.replace(/[\r\n]/g,' ').slice(0,100)+' ('+tab.content.length+' chars)');
+        const pages=Math.ceil(choices.length/size);
+        const answer=prompt('Recover a copy of a legacy draft ('+(page+1)+'/'+pages+'). Enter a number, n for next page, p for previous page. Original backups are retained.\n\n'+lines.join('\n'),'1');
+        if(answer===null)return false;
+        const choice=answer.trim().toLowerCase();
+        if(choice==='n'&&page+1<pages){page++;continue;}
+        if(choice==='p'&&page>0){page--;continue;}
+        const number=Number(choice);
+        if(!/^[0-9]+$/.test(choice)||!Number.isInteger(number)||number<1||number>entries.length){workspaceNotice('Choose a listed legacy draft number.');return false;}
+        if(!canAddDocumentTab())return false;
+        const draft=entries[number-1];
+        const tab={id:nextTabId++,name:draft.name,label:draft.label+' · recovery',browserTitle:'',content:draft.content,handle:null,dirty:true,readonly:false,nativePath:null,nativeRev:null,nativeEol:'lf'};
+        tabs.push(tab);
+        switchTab(tab.id);
+        scheduleSession();
+        workspaceNotice('Legacy draft recovered as an unsaved copy. Use Save As to choose its location.');
+        return true;
+      }
+    }catch(error){workspaceNotice('Legacy drafts could not be read: '+safeError(error));return false;}
+  }
+  const browserRecoveryRow=document.getElementById('workspace-recovery-row');
+  if(browserRecoveryRow){
+    const row=document.createElement('div');
+    row.className='settings-recovery';
+    const caption=document.createElement('span');
+    caption.textContent='Recover an older browser-storage draft as a separate document.';
+    const button=document.createElement('button');
+    button.type='button';button.id='btn-native-legacy-recovery';button.textContent='recover legacy draft';
+    button.addEventListener('click',recoverLegacyDraft);
+    row.append(caption,button);
+    browserRecoveryRow.after(row);
+  }
 
   // A second OS Open must refresh a clean tab after an external disk edit.
   // Dirty documents always win: never clobber the user's unsaved changes.
@@ -450,9 +510,9 @@
             const payload = JSON.parse(backup.raw);
             for (const oldTab of payload.tabs || []) {
               if (!oldTab || oldTab.readonly || typeof oldTab.content !== 'string') continue;
-              if(tabs.length>=60){deferredDrafts++;continue;}
               const name = typeof oldTab.name === 'string' ? oldTab.name : 'recovery.md';
               if(!rememberSignature(name,oldTab.content))continue;
+              if(tabs.filter(tab=>!tab.readonly).length>=60){deferredDrafts++;continue;}
               tabs.push({
                 id: nextTabId++, name, label: (oldTab.label || name) + ' · recovery',
                 browserTitle: '', content: oldTab.content, handle: null, dirty: true,
@@ -470,9 +530,9 @@
           workspaceNotice('Older desktop drafts were recovered from browser storage' +
             (importedBackups ? ' (plus ' + importedBackups + ' separate backup tabs)' : '') +
             '. Use Save As to choose their file locations.'+
-            (deferredDrafts?' '+deferredDrafts+' additional legacy drafts remain in browser storage because the native tab limit was reached.':''));
+            (deferredDrafts?' '+deferredDrafts+' additional legacy drafts remain in browser storage. Save and close a document, then use Settings → Document → recover legacy draft.':''));
         }else if(deferredDrafts){
-          workspaceNotice('Additional legacy drafts remain in browser storage; the native tab limit was reached.');
+          workspaceNotice('Additional legacy drafts remain in browser storage. Free a tab and use Settings → Document → recover legacy draft.');
         }
       }
       if (data.tabs && data.tabs.length) {
