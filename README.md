@@ -14,7 +14,7 @@ Offline-capable in your browser, on mobile, and on Windows, Linux and macOS.
 [![macOS downloads](https://img.shields.io/badge/MACOS-454545?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/lgg/leaf/releases)
 [![Linux downloads](https://img.shields.io/badge/LINUX-454545?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/lgg/leaf/releases)
 
-![Version v1.13.8](https://img.shields.io/badge/version-v1.13.8-8b6e4e)
+![Version v1.13.9](https://img.shields.io/badge/version-v1.13.9-8b6e4e)
 ![Platform web, PWA, Windows, Linux and macOS](https://img.shields.io/badge/platform-web%20%2F%20PWA%20%2F%20Windows%20%2F%20Linux%20%2F%20macOS-555)
 ![Offline capable](https://img.shields.io/badge/offline-yes-3a6640)
 

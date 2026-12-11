@@ -1,6 +1,6 @@
 # Leaf — fork changelog
 
-## Upcoming release — version naming
+## v1.13.9 — Plain version tags
 
 - Use plain `vMAJOR.MINOR.PATCH` tags for future releases; preserve existing release tags and assets unchanged. The first plain-tag release requires a manual update from legacy Windows installations. New updater builds understand both formats.
 
