@@ -1098,21 +1098,21 @@ test('native startup migrates legacy drafts even with launch files and persists 
   const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
   const start=bridge.indexOf('  async function restore()');
   const end=bridge.indexOf('  window.leafDesktop',start);
-  for(const fail of [false,true]){
+  for(const [sessionPresent,fail] of [[false,false],[false,true],[true,false]]){
     const order=[],notices=[];
     const document={body:{inert:false,setAttribute(){},removeAttribute(){}}};
-    const restore=new Function('document','order','notices','fail',
+    const restore=new Function('document','order','notices','fail','sessionPresent',
       "let restoring=true,sessionRecoveryBlocked=false,isDirty=false,nextTabId=2;const tabs=[{id:1,name:'legacy.md',content:'draft',dirty:false}];"+
       "function current(){return tabs[0]}function restoreWorkspace(){order.push('legacy');return true}function availableWorkspaceRecoveries(){return []}"+
       "function renderTabs(){}function workspaceNotice(s){notices.push(s)}function safeError(e){return String(e)}function scheduleSession(){order.push('schedule')}"+
       "function showDocument(doc){order.push(doc.path)}async function flushSession(){order.push('persist');if(fail)throw Error('disk full')}"+
-      "async function invoke(cmd){order.push(cmd);if(cmd==='desktop_restore')return {tabs:[],launchFiles:[{path:'launch.md'}],updateReadinessPending:true}}"+
+      "async function invoke(cmd){order.push(cmd);if(cmd==='desktop_restore')return {sessionPresent,tabs:[],launchFiles:[{path:'launch.md'}],updateReadinessPending:true}}"+
       bridge.slice(start,end)+";return async()=>{await restore();return tabs[0];};"
-    )(document,order,notices,fail);
+    )(document,order,notices,fail,sessionPresent);
     const draft=await restore();
-    assert.equal(draft.dirty,true);
-    assert.equal(draft.nativePath,null);
-    assert.deepEqual(order,['desktop_restore','legacy','launch.md','schedule','persist',...(fail?[]:['desktop_confirm_update_ready'])]);
+    assert.equal(draft.dirty,!sessionPresent);
+    assert.equal(draft.nativePath,sessionPresent?undefined:null);
+    assert.deepEqual(order,['desktop_restore',...(sessionPresent?[]:['legacy']),'launch.md','schedule','persist',...(fail?[]:['desktop_confirm_update_ready'])]);
     assert.equal(notices.some(s=>s.includes('previous executable is retained')),fail);
     assert.equal(document.body.inert,false);
   }
