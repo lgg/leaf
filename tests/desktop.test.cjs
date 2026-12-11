@@ -574,7 +574,9 @@ test('custom Leaf titlebar is desktop-only, safe, theme-aware and frameless', ()
   assert.equal(config.app.windows[0].decorations, false);
   assert.ok(stage.includes('desktop-titlebar.css'));
   assert.ok(stage.includes('desktop-titlebar.js'));
-  assert.ok(!html.includes('desktop-titlebar'));
+  assert.doesNotMatch(html, /<(?:div|button)\b[^>]*\bid=["']desktop-(?:titlebar|window-)[^"']*["']/i);
+  assert.doesNotMatch(html, /<(?:script|link)\b[^>]*(?:src|href)=["'][^"']*desktop-titlebar\.(?:js|css)["']/i);
+  assert.equal((html.match(/<!-- leaf:desktop-titlebar -->/g)||[]).length,1, 'web source contains only an inert native markup slot');
   for (const p of ['core:window:allow-close','core:window:allow-minimize','core:window:allow-toggle-maximize']) {
     assert.ok(capabilities.permissions.includes(p),p);
   }
