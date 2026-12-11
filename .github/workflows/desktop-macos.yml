@@ -11,7 +11,6 @@ env:
 
 jobs:
   macos-packages:
-    if: github.repository == 'lgg/leaf' && github.ref == 'refs/heads/main'
     runs-on: macos-15
     timeout-minutes: 120
     defaults:
