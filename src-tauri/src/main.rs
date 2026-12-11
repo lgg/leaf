@@ -115,22 +115,49 @@ fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-// Hash the on-disk revision in bounded chunks to avoid allocating an entire
-// externally grown file while checking its contents just before replacement.
-fn read_revision_bounded(path: &Path) -> Result<String, String> {
-    // The original file may have been replaced by an external process since
-    // the first revision check. Do not block on a swapped FIFO/device or
-    // accidentally follow a new symlink during the final overwrite guard.
-    let metadata = fs::symlink_metadata(path)
-        .map_err(|_| "Original file disappeared before saving.".to_string())?;
-    if !metadata.file_type().is_file() {
-        return Err("Original file is no longer a regular document. Use Save As.".into());
+fn open_regular_file(path: &Path) -> std::io::Result<(fs::File, fs::Metadata)> {
+    use std::io::{Error, ErrorKind};
+    let invalid = || Error::new(ErrorKind::InvalidData, "Not a stable regular file");
+    let before = fs::symlink_metadata(path)?;
+    if !before.file_type().is_file() { return Err(invalid()); }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT: inspect the final object rather than follow it.
+        options.custom_flags(0x0020_0000);
+    }
+    let file = options.open(path)?;
+    let after = file.metadata()?;
+    if !after.file_type().is_file() { return Err(invalid()); }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if before.dev() != after.dev() || before.ino() != after.ino() { return Err(invalid()); }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if after.file_attributes() & 0x400 != 0 { return Err(invalid()); }
+    }
+    Ok((file, after))
+}
+
+// The digest is bounded and computed from a validated open handle. The final
+// rename is atomic, but no portable compare-and-swap exists against writers
+// that do not coordinate with Leaf between this check and the replacement.
+fn read_revision_bounded(path: &Path) -> Result<String, String> {
+    let (mut file, metadata) = open_regular_file(path)
+        .map_err(|_| "Original file is no longer an accessible regular document. Use Save As.".to_string())?;
     if metadata.len() > MAX_DOCUMENT_BYTES as u64 {
         return Err("File grew beyond 32 MB during saving. Your draft is intact.".into());
     }
-    let mut file = fs::File::open(path)
-        .map_err(|_| "File became inaccessible during saving.".to_string())?;
     let mut hasher = Sha256::new();
     let mut chunk = [0_u8; 64 * 1024];
     let mut total = 0_usize;
@@ -139,7 +166,7 @@ fn read_revision_bounded(path: &Path) -> Result<String, String> {
             .map_err(|_| "Could not verify file contents during saving.".to_string())?;
         if read == 0 { break; }
         total += read;
-        if total > 32 * 1024 * 1024 {
+        if total > MAX_DOCUMENT_BYTES {
             return Err("File grew beyond 32 MB during saving. Your draft is intact.".into());
         }
         hasher.update(&chunk[..read]);
@@ -169,22 +196,11 @@ fn read_document(path: &Path) -> Result<Document, String> {
     let canonical = fs::canonicalize(path).map_err(|_| "File was moved, removed or cannot be accessed.".to_string())?;
     if !is_text(&canonical) { return Err("The resolved file must be Markdown or text.".into()); }
     let canonical_path = canonical.to_str().ok_or("File path cannot be represented safely as Unicode.")?.to_owned();
-    // Reject oversized files before allocating their complete contents.
-    // Recheck after read in case an external process grew the file meanwhile.
-    let metadata = fs::metadata(&canonical)
-        .map_err(|_| "File metadata is unavailable.".to_string())?;
-    // Directories, sockets, pipes and device files are not editable documents.
-    // Reject them before File::open (which may block forever on a named pipe).
-    if !metadata.is_file() {
-        return Err("Only regular Markdown and text files may be opened.".into());
-    }
-    if metadata.len() > 32 * 1024 * 1024 {
+    let (file, metadata) = open_regular_file(&canonical)
+        .map_err(|_| "Only accessible regular Markdown and text files may be opened.".to_string())?;
+    if metadata.len() > MAX_DOCUMENT_BYTES as u64 {
         return Err("Document exceeds the 32 MB safety limit.".into());
     }
-    // Do not use fs::read here: a file growing after the metadata check may
-    // otherwise grow an unbounded Vec before the post-read size guard runs.
-    let file = fs::File::open(&canonical)
-        .map_err(|_| "File cannot be read (permission denied or unavailable).".to_string())?;
     let bytes = read_document_bytes_bounded(file)?;
     let revision = digest(&bytes);
     let content = String::from_utf8(bytes).map_err(|_| "File is not UTF-8 text. Export it as UTF-8 before opening.".to_string())?;
@@ -248,6 +264,9 @@ fn validate_session_shape(session: Session) -> Result<Session, String> {
     ) {
         return Err("Recovery session contains an oversized draft. Original drafts were not changed; use Save As to recover manually.".into());
     }
+    if session.tabs.iter().filter_map(|tab| tab.draft.as_ref()).map(String::len).sum::<usize>() > MAX_SESSION_BYTES {
+        return Err("Combined recovery drafts exceed 64 MB. Save or export large documents first.".into());
+    }
     Ok(session)
 }
 
@@ -277,8 +296,8 @@ fn owns_session_lock(state: &DesktopState) -> Result<bool, String> {
 
 fn read_session(app: &tauri::AppHandle) -> Result<Session, String> {
     let path = session_file(app)?;
-    match fs::File::open(path) {
-        Ok(file) => read_session_bounded(file).ok_or_else(|| {
+    match open_regular_file(&path) {
+        Ok((file, _)) => read_session_bounded(file).ok_or_else(|| {
             "Recovery session is unreadable or exceeds 64 MB. The original file is preserved.".into()
         }).and_then(validate_session_shape),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Session::default()),
@@ -379,7 +398,7 @@ fn reject_protected_destination(destination: &Path, protected_paths: &[String]) 
 }
 
 // Testable, disk-level write boundary shared by Save and Save As.
-// No file is replaced if a previous revision is missing or diverges.
+// An observed revision mismatch blocks replacement; new destinations use no-clobber.
 fn write_checked(
     destination: &Path,
     contents: &str,
@@ -452,7 +471,8 @@ async fn desktop_open_dialog(app: tauri::AppHandle, state: State<'_, DesktopStat
     match picked {
         Some(chosen) => {
             let path = chosen.into_path().map_err(|_| "Unsupported file location.".to_string())?;
-            let doc = read_document(&path)?;
+            let doc = tauri::async_runtime::spawn_blocking(move || read_document(&path)).await
+                .map_err(|_| "Document read task interrupted.".to_string())??;
             remember(&state, &doc)?;
             Ok(Some(doc))
         }
@@ -495,44 +515,47 @@ async fn desktop_save(
         PathBuf::from(selected)
     };
 
-    let destination = canonical_save_destination(&destination)?;
-    reject_protected_destination(&destination, &protected_paths)?;
-    let same_source = path.as_deref().is_some_and(|source| Path::new(source) == destination.as_path());
-    if !save_as && path.is_some() && !same_source {
-        return Err("The original file path changed. Your draft is intact; use Save As.".into());
-    }
-    // Selecting the original path through Save As must not bypass the normal
-    // external revision guard. A different destination is an explicit choice.
-    let revisions = if same_source {
-        let expected = expected_revision.ok_or("Document revision is missing. Choose another Save As destination.".to_string())?;
-        let approved_revision = state.authorized.lock()
-            .map_err(|_| "File registry unavailable.".to_string())?
-            .get(path.as_deref().ok_or("Missing file path.")?).cloned()
-            .ok_or("File is no longer authorized for saving.")?;
-        Some((expected, approved_revision))
-    } else {
-        None
-    };
-    let checked = revisions.as_ref().map(|(expected, approved)| (expected.as_str(), approved.as_str()));
-    let encoded = apply_line_ending(&content, &line_ending)?;
-    let saved = if owns_session_lock(&state)? {
-        write_serialized(&state, &destination, &encoded, checked)?
-    } else {
-        // A second instance may still export its drafts to a NEW document,
-        // but must not overwrite an existing file while another instance owns
-        // recovery storage. No-clobber handles creation races at commit time.
-        if checked.is_some() {
-            return Err("Another Leaf instance may be editing this file. Use Save As with a new filename.".into());
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<DesktopState>();
+        let destination = canonical_save_destination(&destination)?;
+        reject_protected_destination(&destination, &protected_paths)?;
+        let same_source = path.as_deref().is_some_and(|source| Path::new(source) == destination.as_path());
+        if !save_as && path.is_some() && !same_source {
+            return Err("The original file path changed. Your draft is intact; use Save As.".into());
         }
-        if encoded.len() > MAX_DOCUMENT_BYTES {
-            return Err("Document exceeds the 32 MB safety limit.".into());
-        }
-        let _guard = state.write_guard.lock().map_err(|_| "Native save queue unavailable.".to_string())?;
-        atomic_write_guarded(&destination, encoded.as_bytes(), None, true)?;
-        verify_saved_document(&destination, &encoded)?
-    };
-    remember(&state, &saved)?;
-    Ok(Some(saved.into()))
+        // Selecting the original path through Save As must not bypass the normal
+        // external revision guard. A different destination is an explicit choice.
+        let revisions = if same_source {
+            let expected = expected_revision.ok_or("Document revision is missing. Choose another Save As destination.".to_string())?;
+            let approved_revision = state.authorized.lock()
+                .map_err(|_| "File registry unavailable.".to_string())?
+                .get(path.as_deref().ok_or("Missing file path.")?).cloned()
+                .ok_or("File is no longer authorized for saving.")?;
+            Some((expected, approved_revision))
+        } else {
+            None
+        };
+        let checked = revisions.as_ref().map(|(expected, approved)| (expected.as_str(), approved.as_str()));
+        let encoded = apply_line_ending(&content, &line_ending)?;
+        let saved = if owns_session_lock(&state)? {
+            write_serialized(&state, &destination, &encoded, checked)?
+        } else {
+            // A second instance may still export its drafts to a NEW document,
+            // but must not overwrite an existing file while another instance owns
+            // recovery storage. No-clobber handles creation races at commit time.
+            if checked.is_some() {
+                return Err("Another Leaf instance may be editing this file. Use Save As with a new filename.".into());
+            }
+            if encoded.len() > MAX_DOCUMENT_BYTES {
+                return Err("Document exceeds the 32 MB safety limit.".into());
+            }
+            let _guard = state.write_guard.lock().map_err(|_| "Native save queue unavailable.".to_string())?;
+            atomic_write_guarded(&destination, encoded.as_bytes(), None, true)?;
+            verify_saved_document(&destination, &encoded)?
+        };
+        remember(&state, &saved)?;
+        Ok(Some(saved.into()))
+    }).await.map_err(|_| "Document save task interrupted.".to_string())?
 }
 
 fn permitted_external_url(target: &str) -> bool {
@@ -549,11 +572,12 @@ fn permitted_external_url(target: &str) -> bool {
 }
 
 #[tauri::command]
-fn desktop_open_external(url: String) -> Result<(), String> {
+async fn desktop_open_external(url: String) -> Result<(), String> {
     if !permitted_external_url(&url) {
         return Err("Only safe web and mail links may open outside Leaf.".into());
     }
-    open::that(url).map_err(|_| "Could not open the default application.".to_string())
+    tauri::async_runtime::spawn_blocking(move || open::that(url).map_err(|_| "Could not open the default application.".to_string())).await
+        .map_err(|_| "External application launch interrupted.".to_string())?
 }
 
 // Compile-time source of truth; the same HTML bridge runs on every OS.
@@ -574,28 +598,28 @@ async fn desktop_system_fonts() -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-fn desktop_show_releases() -> Result<(), String> {
+async fn desktop_show_releases() -> Result<(), String> {
     // A fixed and reviewed URL. No frontend-provided shell commands or URLs.
-    open::that("https://github.com/lgg/leaf/releases")
-        .map_err(|_| "Could not launch the default browser.".to_string())
+    desktop_open_external("https://github.com/lgg/leaf/releases".into()).await
 }
 
 fn consume_os_drop(state: &DesktopState, path: &Path) -> Result<bool, String> {
-    let canonical = fs::canonicalize(path).map_err(|_| "Dropped file is unavailable.".to_string())?;
-    let key = canonical.to_string_lossy().to_string();
+    let key = path.to_str().ok_or("Dropped file path is not valid Unicode.")?.to_owned();
     let mut registry = state.dropped.lock().map_err(|_| "File drop registry unavailable.".to_string())?;
     Ok(registry.remove(&key))
 }
 
 #[tauri::command]
-fn desktop_open_path(path: String, state: State<'_, DesktopState>) -> Result<Document, String> {
-    // One-shot authorization is granted only by an OS webview drop event.
-    if !consume_os_drop(&state, Path::new(&path))? {
-        return Err("Only files actually dropped onto the Leaf window can be opened here.".into());
-    }
-    let doc = read_document(Path::new(&path))?;
-    remember(&state, &doc)?;
-    Ok(doc)
+async fn desktop_open_path(app: tauri::AppHandle, path: String) -> Result<Document, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<DesktopState>();
+        if !consume_os_drop(&state, Path::new(&path))? {
+            return Err("Only files actually dropped onto the Leaf window can be opened here.".into());
+        }
+        let doc = read_document(Path::new(&path))?;
+        remember(&state, &doc)?;
+        Ok(doc)
+    }).await.map_err(|_| "Dropped file read interrupted.".to_string())?
 }
 
 #[tauri::command]
@@ -612,7 +636,8 @@ async fn desktop_export_zip(app: tauri::AppHandle, bytes: Vec<u8>) -> Result<boo
             if path.extension().and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase()).as_deref() != Some("zip") {
                 return Err("Choose a .zip filename.".into());
             }
-            atomic_write(&path, &bytes)?;
+            tauri::async_runtime::spawn_blocking(move || atomic_write(&path, &bytes)).await
+                .map_err(|_| "ZIP export interrupted.".to_string())??;
             Ok(true)
         }
         None => Ok(false),
@@ -620,15 +645,27 @@ async fn desktop_export_zip(app: tauri::AppHandle, bytes: Vec<u8>) -> Result<boo
 }
 
 #[tauri::command]
-fn desktop_restore(app: tauri::AppHandle, state: State<'_, DesktopState>) -> Result<Restored, String> {
-    let session = protect_failed_restore(&state, hold_session_lock(&app, &state).and_then(|_| read_session(&app)))?;
+async fn desktop_restore(app: tauri::AppHandle) -> Result<Restored, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<DesktopState>();
+        let result = restore_session(&app, &state);
+        if result.is_err() { state.session_restore_failed.store(true, Ordering::SeqCst); }
+        result
+    }).await.map_err(|_| "Recovery task interrupted.".to_string())?
+}
+
+fn restore_session(app: &tauri::AppHandle, state: &DesktopState) -> Result<Restored, String> {
+    let session = protect_failed_restore(state, hold_session_lock(app, state).and_then(|_| read_session(app)))?;
+    let mut restored_bytes = session.tabs.iter().filter_map(|tab| tab.draft.as_ref()).map(String::len).sum::<usize>();
     let mut tabs = Vec::new();
     // The complete session was validated before returning; never truncate it.
     for saved in session.tabs.into_iter() {
         if let Some(ref path) = saved.path {
             match read_session_document(path) {
                 Ok(doc) => {
-                    remember(&state, &doc)?;
+                    restored_bytes = restored_bytes.saturating_add(doc.content.len());
+                    if restored_bytes > MAX_SESSION_BYTES { return Err("Recovery documents exceed 64 MB combined. Original session preserved; reopen files manually.".into()); }
+                    remember(state, &doc)?;
                     tabs.push(RestoredTab { saved, disk: Some(doc), error: None });
                 }
                 Err(err) => tabs.push(RestoredTab { saved, disk: None, error: Some(err) }),
@@ -642,7 +679,9 @@ fn desktop_restore(app: tauri::AppHandle, state: State<'_, DesktopState>) -> Res
         let path = PathBuf::from(arg);
         if !is_text(&path) { continue; }
         if let Ok(doc) = read_document(&path) {
-            remember(&state, &doc)?;
+            restored_bytes = restored_bytes.saturating_add(doc.content.len());
+            if restored_bytes > MAX_SESSION_BYTES { return Err("Recovery and launch documents exceed 64 MB combined. Original session preserved; reopen files manually.".into()); }
+            remember(state, &doc)?;
             launch_files.push(doc);
         }
     }
@@ -650,29 +689,38 @@ fn desktop_restore(app: tauri::AppHandle, state: State<'_, DesktopState>) -> Res
 }
 
 #[tauri::command]
-fn desktop_save_session(
-    app: tauri::AppHandle,
-    state: State<'_, DesktopState>,
-    session: Session,
-) -> Result<(), String> {
-    if state.session_restore_failed.load(Ordering::SeqCst) || !owns_session_lock(&state)? {
-        return Err("Original recovery session must be preserved. Save drafts with Save As; repair the session separately.".into());
+async fn desktop_save_session(app: tauri::AppHandle, session: Session) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state=app.state::<DesktopState>();
+        if state.session_restore_failed.load(Ordering::SeqCst) || !owns_session_lock(&state)? {
+            return Err("Original recovery session must be preserved. Save drafts with Save As; repair the session separately.".into());
+        }
+        let session = validate_session_shape(session)?;
+        {
+            let allowed = state.authorized.lock().map_err(|_| "File registry unavailable.".to_string())?;
+            for tab in &session.tabs {
+                if let Some(path) = &tab.path {
+                    if !allowed.contains_key(path) { return Err("Cannot persist an unauthorized file location.".into()); }
+                }
+             }
+        }
+        let path = session_file(&app)?;
+        let mut bytes = LimitedSessionBytes(Vec::new());
+        serde_json::to_writer(&mut bytes, &session).map_err(|_| "Recovery session could not be serialized within 64 MB. Save or export large documents first.".to_string())?;
+        atomic_write(&path, &bytes.0)
+    }).await.map_err(|_| "Recovery write task interrupted.".to_string())?
+}
+
+struct LimitedSessionBytes(Vec<u8>);
+impl Write for LimitedSessionBytes {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        if data.len() > MAX_SESSION_BYTES.saturating_sub(self.0.len()) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Recovery limit exceeded"));
+        }
+        self.0.extend_from_slice(data);
+        Ok(data.len())
     }
-    let session = validate_session_shape(session)?;
-    {
-        let allowed = state.authorized.lock().map_err(|_| "File registry unavailable.".to_string())?;
-        for tab in &session.tabs {
-            if let Some(path) = &tab.path {
-                if !allowed.contains_key(path) { return Err("Cannot persist an unauthorized file location.".into()); }
-            }
-         }
-    }
-    let path = session_file(&app)?;
-    let bytes = serde_json::to_vec(&session).map_err(|_| "Could not serialize session.".to_string())?;
-    if bytes.len() > 64 * 1024 * 1024 {
-        return Err("Recovery session exceeds 64 MB. Save or export large documents first.".into());
-    }
-    atomic_write(&path, &bytes)
+    fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
 }
 
 fn main() {
@@ -688,9 +736,7 @@ fn main() {
                 allowed.clear();
                 for path in paths {
                     if !is_text(path) { continue; }
-                    if let Ok(canonical) = fs::canonicalize(path) {
-                        allowed.insert(canonical.to_string_lossy().to_string());
-                    }
+                    if let Some(raw) = path.to_str() { allowed.insert(raw.to_owned()); }
                 }
             }
         })
@@ -854,8 +900,7 @@ mod tests {
         let path = dir.path().join("note.md");
         fs::write(&path, b"allowed").unwrap();
         assert!(!consume_os_drop(&state, &path).unwrap());
-        let canonical = fs::canonicalize(&path).unwrap();
-        state.dropped.lock().unwrap().insert(canonical.to_string_lossy().to_string());
+        state.dropped.lock().unwrap().insert(path.to_str().unwrap().to_owned());
         assert!(consume_os_drop(&state, &path).unwrap());
         assert!(!consume_os_drop(&state, &path).unwrap());
     }
@@ -964,6 +1009,23 @@ mod tests {
         let encoded = serde_json::to_vec(&session).unwrap();
         assert!(read_session_bounded(encoded.as_slice()).is_some());
         assert!(validate_session_shape(session).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opened_handle_rejects_fifo_and_final_symlink() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("pipe.md");
+        let raw = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(raw.as_ptr(), 0o600) }, 0);
+        assert!(open_regular_file(&fifo).is_err());
+        let target = dir.path().join("real.md");
+        fs::write(&target, b"real").unwrap();
+        let link = dir.path().join("link.md");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(open_regular_file(&link).is_err());
+        assert_eq!(read_document(&link).unwrap().content, "real");
     }
 
     #[test]

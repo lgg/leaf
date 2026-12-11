@@ -766,9 +766,9 @@ test('native runtime identity hides Windows update UI/commands on Linux and macO
 
 test('native file loader rejects non-regular files before OS file open', () => {
   const native = fs.readFileSync(path.join(root,'src-tauri','src','main.rs'),'utf8');
-  const metadata = native.indexOf('let metadata = fs::metadata(&canonical)');
-  const reject = native.indexOf('if !metadata.is_file()', metadata);
-  const fileOpen = native.indexOf('let file = fs::File::open(&canonical)', metadata);
+  const metadata = native.indexOf('let before = fs::symlink_metadata(path)?');
+  const reject = native.indexOf('if !before.file_type().is_file()', metadata);
+  const fileOpen = native.indexOf('let file = options.open(path)?', metadata);
   assert.ok(metadata >= 0 && reject > metadata && fileOpen > reject);
   assert.ok(native.includes('non_regular_markdown_paths_are_rejected_before_opening'));
 });
@@ -962,7 +962,7 @@ test('native recovery ownership prevents simultaneous session and document overw
   const session=native.slice(native.indexOf('fn desktop_save_session('),native.indexOf('fn main()'));
   const save=native.slice(native.indexOf('async fn desktop_save('),native.indexOf('fn permitted_external_url('));
   assert.ok(native.includes('fs2::FileExt::try_lock_exclusive(&lock)'));
-  assert.ok(restore.includes('hold_session_lock(&app, &state).and_then'));
+  assert.ok(restore.includes('hold_session_lock(app, state).and_then'));
   assert.ok(session.includes('|| !owns_session_lock(&state)?'));
   assert.ok(save.includes('if owns_session_lock(&state)?'));
   assert.ok(save.includes('atomic_write_guarded(&destination, encoded.as_bytes(), None, true)'));

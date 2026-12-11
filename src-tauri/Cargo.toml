@@ -24,3 +24,6 @@ tempfile = "3"
 fs2 = "0.4.3"
 open = "5"
 url = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

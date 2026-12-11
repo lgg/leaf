@@ -89,8 +89,11 @@
   const submitSession=createLatestSessionWriter(snapshot=>invoke('desktop_save_session', {session: snapshot}));
   function storeSession() {
     if (restoring || sessionRecoveryBlocked) return pendingSession;
-    pendingSession=submitSession(sessionSnapshot());
-    pendingSession.catch(err => workspaceNotice('Native session recovery failed: ' + safeError(err)));
+    const next=submitSession(sessionSnapshot());
+    if(next!==pendingSession){
+      pendingSession=next;
+      pendingSession.catch(err => workspaceNotice('Native session recovery failed: ' + safeError(err)));
+    }
     return pendingSession;
   }
   function scheduleSession() {
