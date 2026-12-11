@@ -103,14 +103,14 @@ test('desktop stage creates offline assets without adding web-only service worke
   assert.ok(dist.includes('id="btn-desktop-releases"'));
   assert.ok(!fs.readFileSync(path.join(root, 'editor.html'), 'utf8').includes('id="btn-desktop-releases"'));
 
-  assert.ok(dist.includes("if(!isLeafNativeDesktop()){\n  if (!restoreWorkspace())"));
-  assert.ok(dist.includes("if(typeof isLeafNativeDesktop==='function'&&isLeafNativeDesktop())return false;"));
+  assert.ok(dist.includes("if(!isLeafNativeDesktop()){\n  initializeBrowserWorkspace();"));
+  assert.ok(dist.includes("if(typeof isLeafNativeDesktop==='function'&&isLeafNativeDesktop())return Promise.resolve(false);"));
   const scripts=source=>[...source.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match=>match[1]);
   assert.deepEqual(scripts(dist),scripts(fs.readFileSync(path.join(root,'editor.html'),'utf8').replace(/\r\n/g,'\n')), 'desktop staging must not rewrite executable web code');
   // The website keeps the browser persistence path; desktop has separate restoration.
   const web = fs.readFileSync(path.join(root, 'editor.html'), 'utf8');
   assert.ok(web.includes("window.addEventListener('pagehide', persistWorkspace);"));
-  assert.ok(web.includes("if (!restoreWorkspace()) {"));
+  assert.ok(web.includes("initializeBrowserWorkspace();"));
   assert.ok(!dist.includes('<link rel="manifest"'));
   assert.ok(!fs.existsSync(path.join(root, 'desktop', 'dist', 'sw.js')));
   const icon = fs.readFileSync(path.join(root, 'src-tauri', 'icons', 'icon.ico'));

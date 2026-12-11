@@ -4766,7 +4766,7 @@ const WORKSPACE_DEBOUNCE_MS = 350;
 const WORKSPACE_MAX_WAIT_MS = 2000;
 const workspaceWriterId = (typeof crypto !== 'undefined' && crypto.randomUUID)
   ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
-const workspaceConflictKey = WORKSPACE_CONFLICT_PREFIX + workspaceWriterId;
+const workspaceConflictKey = 'writer:'+workspaceWriterId;
 let workspaceSaveTimer = null;
 let nativeWorkspaceScheduler = null;
 function registerNativeWorkspaceScheduler(schedule){
@@ -4774,12 +4774,12 @@ function registerNativeWorkspaceScheduler(schedule){
   nativeWorkspaceScheduler=schedule;
 }
 let workspaceFirstEditAt = 0;
-let workspaceLastPayload = null;
-let workspaceLastRaw = null;
-let workspaceConflictMode = false;
-let workspaceLastConflictPayload = null;
-let workspaceLastConflictRaw = null;
-let storageWarningShown = false;
+let browserWorkspaceStore=null;
+let browserWorkspaceRevision=null;
+let workspaceSaveInFlight=null,latestBrowserSnapshot=null;
+let storageWarningShown=false;
+let browserWorkspaceRestoring=true;
+let browserRecoveryBusy=false;
 
 function workspaceSnapshot() {
   saveActiveTabState();
@@ -4799,65 +4799,182 @@ function workspaceNotice(message) {
   notice.hidden = false;
 }
 
-function persistWorkspace() {
-  if(typeof isLeafNativeDesktop==='function'&&isLeafNativeDesktop())return false;
-  clearTimeout(workspaceSaveTimer);
-  workspaceSaveTimer = null;
-  workspaceFirstEditAt = 0;
-  try {
-    const snapshot=workspaceSnapshot();
-    const payload = JSON.stringify(snapshot);
-    const needsJournal=snapshot.tabs.some(tab=>!tab.readonly&&(tab.dirty||(!tab.webOpened&&tab.content!=='')));
-    // Null also matters: a first write must not replace an existing primary
-    // that appeared since startup or could not be restored.
-    const current = localStorage.getItem(WORKSPACE_KEY);
-    if (current !== workspaceLastRaw) workspaceConflictMode = true;
-    // A previously successful write is not evidence that recovery still exists.
-    const journalCurrent=workspaceLastConflictPayload===payload&&workspaceLastConflictRaw!==null&&
-      localStorage.getItem(workspaceConflictKey)===workspaceLastConflictRaw;
-    if(payload===workspaceLastPayload&&
-        (!workspaceConflictMode||journalCurrent)&&(!needsJournal||journalCurrent)) return true;
-    const raw = JSON.stringify({
-      ...snapshot, writerId: workspaceWriterId,
-      savedAt: new Date().toISOString()
+// All primary/journal decisions are made inside the same readwrite transaction.
+// Only transaction completion acknowledges a durable snapshot to the caller.
+function createWorkspaceStore(db) {
+  function transaction(mode,action){
+    return new Promise((resolve,reject)=>{
+      let result,tx;
+      try{
+        tx=db.transaction('workspaces',mode);
+        tx.oncomplete=()=>resolve(result);
+        tx.onabort=()=>reject(tx.error||new Error('Workspace transaction aborted'));
+        tx.onerror=()=>{};
+        action(tx.objectStore('workspaces'),value=>{result=value;},()=>tx.abort());
+      }catch(error){if(tx)try{tx.abort();}catch(_){}reject(error);}
     });
-    // localStorage read/compare/write is not atomic across browser processes.
-    // Journal this writer's draft FIRST under a unique key; even two windows
-    // racing to write primary cannot erase each other's unsaved bodies.
-    // A duplicate journal is hidden from the recovery UI while primary matches.
-    const writeJournal=()=>{
-      if(raw!==localStorage.getItem(workspaceConflictKey))localStorage.setItem(workspaceConflictKey,raw);
-      workspaceLastConflictPayload=payload;
-      workspaceLastConflictRaw=raw;
-    };
-    if(workspaceConflictMode||needsJournal)writeJournal();
-    if(!workspaceConflictMode&&localStorage.getItem(WORKSPACE_KEY)!==current)workspaceConflictMode=true;
-    if(workspaceConflictMode){
-      if(workspaceLastConflictRaw!==raw)writeJournal();
-    }else{
-      if(raw!==localStorage.getItem(WORKSPACE_KEY))localStorage.setItem(WORKSPACE_KEY,raw);
-      // A clean workspace no longer needs this writer's emergency draft.
-      if(!needsJournal&&workspaceLastConflictRaw!==null){
-        localStorage.removeItem(workspaceConflictKey);
-        workspaceLastConflictRaw=null;workspaceLastConflictPayload=null;
-      }
-    }
-    workspaceLastPayload = payload;
-    if (workspaceConflictMode) {
-      workspaceNotice('Another Leaf window changed this workspace. Your edits are saved in a separate local recovery copy.');
-      if(typeof refreshRecoveryControl==='function')refreshRecoveryControl();
-    } else {
-      workspaceLastRaw = raw;
-    }
-    storageWarningShown = false;
-    return true;
-  } catch (error) {
-    if (!storageWarningShown) {
-      storageWarningShown = true;
-      workspaceNotice('Browser storage is full or unavailable. Export your Markdown documents to avoid losing work.');
-    }
-    return false;
   }
+  function record(key,workspace,revision,savedAt){
+    return {key,workspace,revision,savedAt};
+  }
+  function get(key){
+    return transaction('readonly',(store,done)=>{
+      const req=store.get(key);req.onsuccess=()=>done(req.result||null);
+    });
+  }
+  function save(expected,writerKey,workspace,revision,savedAt){
+    return transaction('readwrite',(store,done)=>{
+      const req=store.get('primary');
+      req.onsuccess=()=>{
+        const primary=req.result;
+        if((primary?.revision??null)!==expected){
+          store.put(record(writerKey,workspace,revision,savedAt));
+          done({conflict:true,revision:expected});return;
+        }
+        store.put(record('primary',workspace,revision,savedAt));
+        store.delete(writerKey);
+        done({conflict:false,revision});
+      };
+    });
+  }
+  function migrate(records){
+    return transaction('readwrite',(store,done)=>{
+      const marker=store.get('migration-v1');
+      marker.onsuccess=()=>{
+        if(marker.result){done(false);return;}
+        const primary=store.get('primary');
+        primary.onsuccess=()=>{
+          for(const item of records){
+            const key=item.key==='primary'&&primary.result?'legacy:primary':item.key;
+            store.put({...item,key});
+          }
+          store.put({key:'migration-v1'});done(true);
+        };
+      };
+    });
+  }
+  function list(){
+    return transaction('readonly',(store,done)=>{
+      const rows=[],req=store.index('savedAt').openKeyCursor(null,'prev');
+      req.onsuccess=()=>{
+        const cursor=req.result;
+        if(!cursor){done(rows);return;}
+        const key=String(cursor.primaryKey);
+        if(/^(writer:|history:|legacy:)/.test(key))rows.push({key,savedAt:cursor.key});
+        cursor.continue();
+      };
+    });
+  }
+  function restore(selected,live,revision,savedAt){
+    return transaction('readwrite',(store,done,abort)=>{
+      const chosen=store.get(selected.key);
+      chosen.onsuccess=()=>{
+        if(chosen.result?.revision!==selected.revision){abort();return;}
+        const primary=store.get('primary');
+        primary.onsuccess=()=>{
+          const previous=primary.result;
+          if(previous)store.put({...previous,key:'history:'+revision+':primary',savedAt});
+          // Do not discard the current window's draft if primary belongs to another window.
+          store.put(record('history:'+revision+':live',live,revision+':live',savedAt));
+          store.put(record('primary',chosen.result.workspace,revision,savedAt));
+          done({revision,workspace:chosen.result.workspace});
+        };
+      };
+    });
+  }
+  function removeHistory(selected){
+    return transaction('readwrite',(store,done)=>{
+      if(!selected.key.startsWith('history:')){done(false);return;}
+      const req=store.get(selected.key);
+      req.onsuccess=()=>{
+        if(req.result?.revision!==selected.revision){done(false);return;}
+        store.delete(selected.key);done(true);
+      };
+    });
+  }
+  return {get,save,migrate,list,restore,removeHistory};
+}
+
+function openBrowserWorkspaceDatabase(){
+  return new Promise((resolve,reject)=>{
+    if(typeof indexedDB==='undefined'){reject(new Error('IndexedDB unavailable'));return;}
+    const request=indexedDB.open('leaf-workspace-v2',1);
+    request.onupgradeneeded=()=>{
+      const store=request.result.createObjectStore('workspaces',{keyPath:'key'});
+      store.createIndex('savedAt','savedAt');
+    };
+    request.onerror=()=>reject(request.error||new Error('Cannot open recovery database'));
+    request.onblocked=()=>reject(new Error('Recovery database is blocked by another window'));
+    request.onsuccess=()=>{
+      const db=request.result;
+      db.onversionchange=()=>{db.close();workspaceNotice('Recovery database changed. Reload this window before continuing.');};
+      resolve(db);
+    };
+  });
+}
+let browserWorkspaceSequence=0;
+function nextWorkspaceRevision(){return workspaceWriterId+':'+(++browserWorkspaceSequence);}
+function legacyWorkspaceRecords(){
+  const records=[];
+  const add=(key,raw)=>{
+    if(raw===null)return;
+    let workspace;
+    try{workspace=JSON.parse(raw);}catch(_){}
+    if(validWorkspace(workspace)){
+      records.push({key,workspace,revision:nextWorkspaceRevision(),savedAt:typeof workspace.savedAt==='string'?workspace.savedAt:new Date().toISOString()});
+    }else{
+      // Invalid records are retained verbatim as evidence and are never restored automatically.
+      records.push({key:'evidence:'+key,raw,revision:nextWorkspaceRevision()});
+    }
+  };
+  add('primary',localStorage.getItem(WORKSPACE_KEY));
+  for(let i=0;i<localStorage.length;i++){
+    const key=localStorage.key(i);
+    if(key?.startsWith(WORKSPACE_CONFLICT_PREFIX)){
+      const raw=localStorage.getItem(key);
+      if(raw!==localStorage.getItem(WORKSPACE_KEY))add('legacy:'+key,raw);
+    }
+  }
+  const autosave=localStorage.getItem(AUTOSAVE_KEY);
+  if(autosave){
+    try{
+      const data=JSON.parse(autosave);
+      if(typeof data.content==='string'&&data.content){
+        const workspace={version:2,activeTabId:1,tabs:[{id:1,name:typeof data.filename==='string'?data.filename:'untitled.md',content:data.content,dirty:true}]};
+        records.push({key:'legacy:autosave',workspace,revision:nextWorkspaceRevision(),savedAt:typeof data.savedAt==='string'?data.savedAt:new Date().toISOString()});
+      }else records.push({key:'evidence:autosave',raw:autosave});
+    }catch(_){records.push({key:'evidence:autosave',raw:autosave});}
+  }
+  return records;
+}
+
+function persistWorkspace() {
+  if(typeof isLeafNativeDesktop==='function'&&isLeafNativeDesktop())return Promise.resolve(false);
+  clearTimeout(workspaceSaveTimer);workspaceSaveTimer=null;workspaceFirstEditAt=0;
+  if(browserWorkspaceRestoring||browserRecoveryBusy||!browserWorkspaceStore)return Promise.resolve(false);
+  latestBrowserSnapshot=workspaceSnapshot();
+  if(!workspaceSaveInFlight){
+    workspaceSaveInFlight=Promise.resolve().then(async()=>{
+      let success=true;
+      try{
+        while(latestBrowserSnapshot){
+          const snapshot=latestBrowserSnapshot;latestBrowserSnapshot=null;
+          const result=await browserWorkspaceStore.save(browserWorkspaceRevision,workspaceConflictKey,snapshot,nextWorkspaceRevision(),new Date().toISOString());
+          browserWorkspaceRevision=result.revision;
+          if(result.conflict)workspaceNotice('Another Leaf window changed the workspace. Your edits are stored in a separate recovery copy.');
+          storageWarningShown=false;
+        }
+      }catch(error){
+        success=false;
+        if(!storageWarningShown){
+          storageWarningShown=true;
+          workspaceNotice('Browser recovery storage failed. Export your Markdown documents before closing.');
+        }
+      }finally{workspaceSaveInFlight=null;}
+      return success;
+    });
+  }
+  return workspaceSaveInFlight;
 }
 
 function scheduleWorkspaceSave() {
@@ -4865,42 +4982,23 @@ function scheduleWorkspaceSave() {
     if(nativeWorkspaceScheduler)nativeWorkspaceScheduler();
     return;
   }
-  // Each text change schedules a save, without serializing or writing per keypress.
-  // A long uninterrupted typing session is flushed at least every 2 seconds.
-  const now = Date.now();
-  if (!workspaceFirstEditAt) workspaceFirstEditAt = now;
+  if(browserWorkspaceRestoring||browserRecoveryBusy)return;
+  const now=Date.now();
+  if(!workspaceFirstEditAt)workspaceFirstEditAt=now;
   clearTimeout(workspaceSaveTimer);
-  const remaining = Math.max(0, WORKSPACE_MAX_WAIT_MS - (now - workspaceFirstEditAt));
-  workspaceSaveTimer = setTimeout(persistWorkspace, Math.min(WORKSPACE_DEBOUNCE_MS, remaining));
+  const remaining=Math.max(0,WORKSPACE_MAX_WAIT_MS-(now-workspaceFirstEditAt));
+  workspaceSaveTimer=setTimeout(persistWorkspace,Math.min(WORKSPACE_DEBOUNCE_MS,remaining));
 }
-
-window.addEventListener('storage', event => {
-  if(typeof isLeafNativeDesktop==='function'&&isLeafNativeDesktop())return;
-  if (event.key === WORKSPACE_KEY && event.newValue !== workspaceLastRaw) {
-    workspaceConflictMode = true;
-    // Preserve our own full workspace immediately in the conflict recovery key.
-    persistWorkspace();
-  }
-});
 
 function restoreWorkspace(backupRaw = null) {
   try {
     if(backupRaw && ((typeof webSaveInProgress!=='undefined'&&webSaveInProgress)||
         (typeof webOpenInProgress!=='undefined'&&webOpenInProgress))) return false;
-    const primaryRaw=localStorage.getItem(WORKSPACE_KEY);
-    const raw = backupRaw || primaryRaw;
-    if (!raw) return false;
-    const data = JSON.parse(raw);
-    if (!data || !Array.isArray(data.tabs)) return false;
-    const seen = new Set();
-    // Never partially restore and later replace the source with a truncated
-    // session. Even a single invalid entry requires retaining the full source.
-    const stored = data.tabs;
-    if(!stored.length || !stored.every(tab=>{
-      if(!tab||!Number.isSafeInteger(tab.id)||tab.id<1||tab.id>=Number.MAX_SAFE_INTEGER-1||
-          typeof tab.name!=='string'||typeof tab.content!=='string'||seen.has(tab.id))return false;
-      seen.add(tab.id);return true;
-    }))return false;
+    const raw=backupRaw??localStorage.getItem(WORKSPACE_KEY);
+    if(!raw)return false;
+    const data=typeof raw==='string'?JSON.parse(raw):raw;
+    if(!validWorkspace(data))return false;
+    const stored=data.tabs;
     if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
     if(typeof resetDocumentSplitWorkspace==='function')resetDocumentSplitWorkspace();
     tabs = stored.map(tab => ({
@@ -4923,11 +5021,7 @@ function restoreWorkspace(backupRaw = null) {
     if (currentMode !== 'write') renderPreview();
     renderTabs();
     if(typeof restoreActiveDocumentPosition==='function')restoreActiveDocumentPosition(null);
-    workspaceLastRaw = primaryRaw;
-    workspaceLastPayload = JSON.stringify(workspaceSnapshot());
-    workspaceConflictMode = Boolean(backupRaw);
-    if (backupRaw) workspaceLastConflictPayload = null;
-    syncDocumentTitles();
+     syncDocumentTitles();
     return true;
   } catch (error) {
     // A broken or blocked storage entry should not prevent the editor loading.
@@ -4935,6 +5029,17 @@ function restoreWorkspace(backupRaw = null) {
   }
 }
 
+function validWorkspace(data){
+  if(!data||!Array.isArray(data.tabs)||!data.tabs.length||data.tabs.length>1000)return false;
+  const seen=new Set();
+  return data.tabs.every(tab=>{
+    if(!tab||!Number.isSafeInteger(tab.id)||tab.id<1||tab.id>=Number.MAX_SAFE_INTEGER-1||
+       typeof tab.name!=='string'||typeof tab.content!=='string'||seen.has(tab.id))return false;
+    seen.add(tab.id);return true;
+  });
+}
+
+// Read legacy localStorage only for native migration; browser writes use IndexedDB.
 function availableWorkspaceRecoveries() {
   const results = [];
   try {
@@ -4946,7 +5051,7 @@ function availableWorkspaceRecoveries() {
         const raw = localStorage.getItem(key);
         if(raw===primaryRaw)continue;
         const data = JSON.parse(raw);
-        if (data && Array.isArray(data.tabs) && data.tabs.length) {
+        if (validWorkspace(data)) {
           results.push({key, raw, savedAt: typeof data.savedAt==='string'?data.savedAt:''});
         }
       } catch (error) {
@@ -4959,89 +5064,84 @@ function availableWorkspaceRecoveries() {
   return results.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 }
 
-function sameWorkspaceBody(left,right){
-  if(left===right)return true;
+async function refreshRecoveryControl() {
+  const container=document.getElementById('workspace-recovery-row');
+  if(isLeafNativeDesktop()||!browserWorkspaceStore){container.hidden=true;return;}
   try{
-    const a=JSON.parse(left),b=JSON.parse(right);
-    if(!a||!b||!Array.isArray(a.tabs)||!Array.isArray(b.tabs))return false;
-    return JSON.stringify({version:a.version,activeTabId:a.activeTabId,tabs:a.tabs})===
-      JSON.stringify({version:b.version,activeTabId:b.activeTabId,tabs:b.tabs});
-  }catch(_){return false;}
-}
-function refreshRecoveryControl() {
-  const container = document.getElementById('workspace-recovery-row');
-  if(typeof isLeafNativeDesktop==='function'&&isLeafNativeDesktop()){container.hidden=true;return;}
-  const recoveries = availableWorkspaceRecoveries();
-  container.hidden = recoveries.length === 0;
-  if (recoveries.length) {
-    container.querySelector('span').textContent = recoveries.length === 1
-      ? 'A separate draft backup is available.'
-      : recoveries.length + ' separate draft backups are available.';
-  }
+    const rows=await browserWorkspaceStore.list();
+    container.hidden=rows.length===0;
+    container.querySelector('span').textContent=rows.length+' separate draft backup(s) available.';
+    document.getElementById('btn-delete-recovery').disabled=!rows.some(row=>row.key.startsWith('history:'));
+  }catch(_){workspaceNotice('Recovery backups could not be listed.');}
 }
 
-document.getElementById('btn-recover-workspace').addEventListener('click', () => {
-  if(typeof isLeafNativeDesktop==='function'&&isLeafNativeDesktop())return;
-  const backup = availableWorkspaceRecoveries()[0];
-  if (!backup) {
-    alert('There are no separate recovery copies in this browser.');
-    return;
-  }
-  if (!confirm('Restore the most recent recovery copy from ' +
-      new Date(backup.savedAt).toLocaleString() + '? Your current workspace will be preserved separately.')) return;
-  // Preserve the current primary state before replacing it with the selected backup.
-  // A restore should survive a full reload, not merely update the in-memory editor.
-  if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
-  if(persistWorkspace()!==true){
-    workspaceNotice('Recovery cancelled: current workspace could not be backed up. Export your drafts first.');
-    return;
-  }
-  try {
-    const primaryRaw = localStorage.getItem(WORKSPACE_KEY);
-    if (primaryRaw) {
-      const previousKey = WORKSPACE_CONFLICT_PREFIX + 'before-restore-' +
-        Date.now().toString(36) + '-' + workspaceWriterId;
-      localStorage.setItem(previousKey, primaryRaw);
-    }
-    // Preserve this window's actual workspace too, even if its most recent
-    // save went to a separate conflict key instead of the primary.
-    const liveRaw=JSON.stringify({...workspaceSnapshot(),savedAt:new Date().toISOString()});
-    if(!sameWorkspaceBody(primaryRaw,liveRaw)){
-      const liveKey=WORKSPACE_CONFLICT_PREFIX+'before-restore-live-'+Date.now().toString(36)+'-'+workspaceWriterId;
-      localStorage.setItem(liveKey,liveRaw);
-    }
-    if (!restoreWorkspace(backup.raw)) {
-      workspaceNotice('Recovery data is invalid. Your current draft was left untouched.');
-      return;
-    }
-    workspaceConflictMode = false;
-    workspaceLastConflictPayload = null;
-    workspaceLastPayload = null;
-    const recoveredPersisted=persistWorkspace();
-    if (recoveredPersisted!==true||workspaceConflictMode || workspaceLastPayload === null) {
-      workspaceNotice('The recovered draft is loaded, but could not be made primary. Export it as Markdown.');
-    } else {
-      workspaceNotice('Recovered draft restored. The previous workspace is stored as a separate backup.');
-    }
-    refreshRecoveryControl();
-    document.getElementById('settings-overlay').style.display = 'none';
-  } catch (error) {
-    workspaceNotice('Could not complete recovery. Export your documents before closing this page.');
-  }
+document.getElementById('btn-recover-workspace').addEventListener('click',async()=>{
+  if(isLeafNativeDesktop()||!browserWorkspaceStore||browserRecoveryBusy||webSaveInProgress||webOpenInProgress)return;
+  browserRecoveryBusy=true;
+  const body=document.body;body.inert=true;
+  try{
+    clearTimeout(workspaceSaveTimer);
+    if(workspaceSaveInFlight&&!(await workspaceSaveInFlight))throw new Error('Pending recovery save failed');
+    const rows=await browserWorkspaceStore.list();
+    const selected=rows.length?await browserWorkspaceStore.get(rows[0].key):null;
+    if(!selected||!validWorkspace(selected.workspace)){workspaceNotice('No valid separate recovery copy is available.');return;}
+    if(!confirm('Restore the most recent recovery copy from '+new Date(selected.savedAt).toLocaleString()+'? Your current workspace will be preserved separately.'))return;
+    if(typeof leaveDocumentComposition==='function')leaveDocumentComposition();
+    const result=await browserWorkspaceStore.restore(selected,workspaceSnapshot(),nextWorkspaceRevision(),new Date().toISOString());
+    browserWorkspaceRevision=result.revision;
+    if(!restoreWorkspace(result.workspace))throw new Error('Recovery committed but could not be displayed; reload');
+    workspaceNotice('Recovered draft restored. The previous workspace is stored as a separate backup.');
+    document.getElementById('settings-overlay').style.display='none';
+  }catch(_){workspaceNotice('Recovery could not complete. Your stored drafts are preserved; export before closing.');}
+  finally{browserRecoveryBusy=false;body.inert=false;refreshRecoveryControl();}
 });
 
-document.getElementById('btn-delete-recovery').addEventListener('click',()=>{
-  if(isLeafNativeDesktop())return;
-  const backup=availableWorkspaceRecoveries().find(item=>item.key.startsWith(WORKSPACE_CONFLICT_PREFIX+'before-restore-'));
-  if(!backup){workspaceNotice('No historical backup to delete. Active conflict drafts are preserved.');return;}
-  if(!confirm('Permanently delete the historical recovery copy from '+new Date(backup.savedAt).toLocaleString()+'? Export or restore its documents first if needed.'))return;
+document.getElementById('btn-delete-recovery').addEventListener('click',async()=>{
+  if(isLeafNativeDesktop()||!browserWorkspaceStore||browserRecoveryBusy)return;
+  browserRecoveryBusy=true;
   try{
-    if(localStorage.getItem(backup.key)!==backup.raw){workspaceNotice('The backup changed; retry.');return;}
-    localStorage.removeItem(backup.key);
-    refreshRecoveryControl();
+    const rows=await browserWorkspaceStore.list();
+    const row=rows.find(item=>item.key.startsWith('history:'));
+    const record=row?await browserWorkspaceStore.get(row.key):null;
+    if(!record)return;
+    if(!confirm('Permanently delete the historical recovery copy from '+new Date(record.savedAt).toLocaleString()+'? Export or restore its documents first if needed.'))return;
+    if(!await browserWorkspaceStore.removeHistory(record)){workspaceNotice('Backup changed; retry.');return;}
     workspaceNotice('Historical backup deleted. Current documents and active conflict drafts remain untouched.');
-  }catch(_){workspaceNotice('The historical backup could not be deleted.');}
+  }catch(_){workspaceNotice('Historical backup could not be deleted.');}
+  finally{browserRecoveryBusy=false;refreshRecoveryControl();}
 });
+
+async function initializeBrowserWorkspace(){
+  document.body.inert=true;
+  try{
+    const db=await openBrowserWorkspaceDatabase();
+    const store=createWorkspaceStore(db);
+    if(!(await store.get('migration-v1'))){
+      // A blocked legacy store must not be mistaken for an empty migration.
+      await store.migrate(legacyWorkspaceRecords());
+    }
+    const primary=await store.get('primary');
+    if(primary){
+      if(!validWorkspace(primary.workspace)||!restoreWorkspace(primary.workspace))throw new Error('Invalid primary recovery workspace');
+      browserWorkspaceRevision=primary.revision;
+    }else{
+      const backups=await store.list();
+      if(backups.length){
+        const record=await store.get(backups[0].key);
+        if(record&&validWorkspace(record.workspace))restoreWorkspace(record.workspace);
+      }
+    }
+    browserWorkspaceStore=store;
+    refreshRecoveryControl();
+  }catch(_){
+    workspaceNotice('Browser recovery could not initialize. Existing recovery data was not replaced. Export your documents before closing.');
+  }finally{
+    browserWorkspaceRestoring=false;document.body.inert=false;
+    checkJustWrite();if(justWriteActive)renderTabs();
+    if(!isLeafMobile())editor.focus();
+    if(browserWorkspaceStore)persistWorkspace();
+  }
+}
 
 function markDirty() {
   isDirty = true;
@@ -5064,7 +5164,8 @@ function markClean() {
   scheduleWorkspaceSave();
 }
 
-// Debounced saves during typing, plus a synchronous save before the page is discarded.
+// Periodic edits are debounced; pagehide starts a best-effort asynchronous flush.
+// A browser may terminate an in-flight transaction, so this is not a close guarantee.
 window.addEventListener('pagehide', persistWorkspace);
 window.addEventListener('pageshow',()=>{if(justWriteActive)scheduleJustWriteExpiry();});
 document.addEventListener('visibilitychange', () => {
@@ -5074,36 +5175,13 @@ document.addEventListener('visibilitychange', () => {
 
 editor.addEventListener('input', noteEditorEdit);
 
-function restoreAutosave() {
-  try {
-    const raw = localStorage.getItem(AUTOSAVE_KEY);
-    if (!raw) return;
-    const data = JSON.parse(raw);
-    if (typeof data.content==='string' && data.content !== '') {
-      const dt = new Date(data.savedAt).toLocaleTimeString();
-      const restore = confirm('An autosaved draft of "' + (data.filename || 'untitled') + '" was found from ' + dt + '.\n\nRestore it?');
-      if (restore) {
-        editor.value = data.content;
-        const tab=getActiveTab();if(tab){resetDocumentEditHistory(tab);delete tab.savedText;tab.content=editor.value;tab.dirty=true;}
-        document.getElementById('filename-input').value = data.filename || 'untitled.txt';
-        markDirty();
-        const seedWords = data.content.trim() === '' ? 0 : data.content.trim().split(/\s+/).length;
-        seedMilestones(seedWords);
-        updateStats();
-        if (currentMode !== 'write') renderPreview();
-      }
-      // Keep the legacy source until a confirmed migration. In particular,
-      // do not delete it on decline or before the new workspace is durable.
-      if(restore && persistWorkspace()===true)localStorage.removeItem(AUTOSAVE_KEY);
-    }
-  } catch(e) {}
-}
+// Legacy autosave is imported as a separate IndexedDB recovery record.
 
 window.addEventListener('beforeunload', e => {
   if(isLeafNativeDesktop())return;
   // Browser close may discard unsaved documents even when recovery storage failed.
   saveActiveTabState();
-  if (tabs.some(tab => tab.dirty)) {
+  if (tabs.some(tab => tab.dirty)||workspaceSaveInFlight||workspaceSaveTimer) {
     const filename = document.getElementById('filename-input').value || 'untitled';
     e.preventDefault();
     e.returnValue = 'Are you sure you want to close "' + filename + '" without saving?';
@@ -5123,17 +5201,11 @@ applyPlaceholderVisibility();
 updateStats();
 renderTabs();
 if(!isLeafNativeDesktop()){
-  if (!restoreWorkspace()) {
-    const backups = availableWorkspaceRecoveries();
-    if (!backups.length || !restoreWorkspace(backups[0].raw)) restoreAutosave();
-  }
-  persistWorkspace();
+  initializeBrowserWorkspace();
+}else{
+  checkJustWrite();if(justWriteActive)renderTabs();
+  if(!isLeafMobile())editor.focus();
 }
-// Restore the writing lock only after document identities and Split View
-// are initialized. Legacy records without tabId can now use the active tab.
-checkJustWrite();
-if(justWriteActive)renderTabs();
-if (!isLeafMobile()) editor.focus();
 
 // ── Welcome message ───────────────────────────────────────
 (function() {
