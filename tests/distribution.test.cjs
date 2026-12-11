@@ -9,7 +9,7 @@ const workflow = p => read('.github/workflows/' + p + '.yml');
 test('packaging preserves product, version and native targets', () => {
   const base = JSON.parse(read('src-tauri/tauri.conf.json'));
   assert.equal(base.productName, 'Leaf');
-  assert.equal(base.version, '1.13.9');
+  assert.match(base.version, /^\d+\.\d+\.\d+$/);
   assert.deepEqual(JSON.parse(read('src-tauri/tauri.linux.conf.json')).bundle.targets, ['deb','appimage']);
   const mac = JSON.parse(read('src-tauri/tauri.macos.conf.json')).bundle;
   assert.deepEqual(mac.targets, ['app','dmg']);
@@ -70,11 +70,11 @@ test('Linux and macOS are native, test packages and verify manifests', () => {
   assert.match(mac, /shasum -a 256 -c SHA256SUMS\.macos\.txt/);
 });
 
-test('publisher verifies exact source, complete inventory and remote digests before prerelease', () => {
+test('publisher verifies exact source, complete inventory and remote digests before stable release', () => {
   const release = workflow('desktop-release');
   const publisher = read('desktop/publish-release.py');
   for (const name of ['leaf-windows-portable-smoke-test','leaf-windows-user-setup','leaf-linux-x64-release-candidate','leaf-macos-universal-release-candidate']) assert.ok(release.includes(name));
-  for (const text of ['Producer SHA-256 mismatch','Native updater tag does not match release','Remote asset digest or size mismatch','require(len(packages) == 6','current_main()','ensure_exact_tag(repo, tag, sha)','--draft=false','--prerelease','SHA256SUMS.txt']) assert.ok(publisher.includes(text));
+  for (const text of ['Producer SHA-256 mismatch','Native updater tag does not match release','Remote asset digest or size mismatch','require(len(packages) == 6','current_main()','ensure_exact_tag(repo, tag, sha)','--draft=false','--prerelease=false','--latest','SHA256SUMS.txt']) assert.ok(publisher.includes(text));
   assert.doesNotMatch(publisher, /--clobber/);
 });
 
@@ -108,4 +108,10 @@ test('future releases use plain version tags and preserve the already published 
   const rust=read('src-tauri/src/desktop_updater.rs');
   assert.ok(rust.includes('concat!("LEAF_UPDATE_TAG=v", env!("CARGO_PKG_VERSION"), ";")'));
   assert.ok(read('desktop/publish-release.py').includes('("LEAF_UPDATE_TAG=" + tag + ";").encode()'));
+});
+
+test('README uses stable latest URLs for the exact published package names', () => {
+  const links = Array.from(read('README.md').matchAll(/https:\/\/github\.com\/lgg\/leaf\/releases\/latest\/download\/([^ )]+)/g), match => match[1]).sort();
+  assert.deepEqual(links, ['Leaf-Windows-10-11-x64-Portable.zip','Leaf-Windows-10-11-x64-Setup.exe','Leaf-linux-x64.AppImage','Leaf-linux-x64.deb','Leaf-macos-universal-app.tar.gz','Leaf-macos-universal.dmg'].sort());
+  for(const name of links) assert.ok(read('desktop/publish-release.py').includes(name));
 });

@@ -563,14 +563,14 @@ test('valid custom HEX input saves the choice; invalid input does not', () => {
 
 test('GitHub Pages service worker prefers fresh HTML and keeps an offline fallback', () => {
   const sw=fs.readFileSync(path.join(__dirname,'..','sw.js'),'utf8');
-  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v31'"));
+  assert.ok(sw.includes("const CACHE = 'leaf-lgg-v32'"));
   assert.ok(sw.includes("request.mode === 'navigate'"));
   assert.ok(sw.includes("fetch(request).then(response"));
   assert.ok(sw.includes("caches.match('./editor.html')"));
 });
 
 test('fork version matches README, changelog and visible About version', () => {
-  const version='1.13.9';
+  const version=JSON.parse(fs.readFileSync(path.join(__dirname,'..','src-tauri','tauri.conf.json'),'utf8')).version;
   const readme=fs.readFileSync(path.join(__dirname,'..','README.md'),'utf8').replace(/\r\n/g, '\n');
   const changelog=fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8');
   assert.ok(html.includes('id="about-current-version">v'+version+'</strong>'));
@@ -583,18 +583,19 @@ test('fork version matches README, changelog and visible About version', () => {
   const at=html.indexOf(marker)+marker.length;
   const end=html.indexOf(String.fromCharCode(96)+';\n\n// ── Just Write mode',at);
   const embeddedReadme=html.slice(at,end).replace(/\\`/g, '`').replace(/\\\$\{/g, '${');
-  // The GitHub-only hero has remote badges and HTML. Keep the offline help
-  // in plain Markdown, with its substantive documentation synchronized.
-  const sharedStart='## Downloads';
-  assert.ok(embeddedReadme.includes(sharedStart));
-  assert.ok(readme.includes(sharedStart));
-  assert.equal(embeddedReadme.slice(embeddedReadme.indexOf(sharedStart)), readme.trimEnd().slice(readme.indexOf(sharedStart)));
+  // The offline guide shares the public product sections, but uses absolute
+  // documentation links so they work in standalone HTML and native builds.
+  const sharedStart='## A little more room to think';
+  const sharedEnd='\n\nMaintained by ';
+  const normalize = value => value.replace(/https:\/\/github\.com\/lgg\/leaf\/blob\/main\//g, '');
+  assert.ok(at >= marker.length && end > at);
+  assert.ok(embeddedReadme.includes(sharedStart) && readme.includes(sharedStart));
+  assert.equal(normalize(embeddedReadme.slice(embeddedReadme.indexOf(sharedStart), embeddedReadme.indexOf(sharedEnd))), readme.slice(readme.indexOf(sharedStart),readme.lastIndexOf('\n---\n')).trimEnd());
   assert.ok(embeddedReadme.includes('v'+version));
-  assert.ok(readme.includes(embeddedReadme.split('\n\n')[2]));
-  assert.ok(readme.includes(embeddedReadme.split('\n\n')[1].split(' · ').slice(1).join(' · ')));
-  for (const [,url] of embeddedReadme.split('\n\n')[3].matchAll(/\]\((https:\/\/[^)]+)\)/g)) {
-    assert.ok(readme.includes(url), 'GitHub README must preserve '+url);
-  }
+  assert.ok(readme.includes('alt="v'+version+'"'));
+  assert.ok(html.includes('id="about-dialog-version">v'+version+'</p>'));
+  const badge=fs.readFileSync(path.join(__dirname,'..','docs/assets/readme/version.svg'),'utf8');
+  assert.ok(badge.includes('>v'+version+'</text>'));
   assert.ok(!embeddedReadme.includes('img.shields.io'), 'Offline help must not reference remote badges');
 });
 

@@ -11,7 +11,7 @@ spec.loader.exec_module(publisher)
 
 
 class PublisherTests(unittest.TestCase):
-    tag = "v1.13.9"
+    tag = "v2.0.0"
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -76,7 +76,7 @@ class PublisherTests(unittest.TestCase):
         self.assertIn("sha=correct", calls[0])
 
     def test_release_visibility_wait_is_bounded_and_retries_only_absence(self):
-        draft = {"draft": True, "target_commitish": "exact", "prerelease": True}
+        draft = {"draft": True, "target_commitish": "exact", "prerelease": False}
         sequence = iter([None, None, draft])
         delays = []
         result = publisher.wait_for_release(lambda: next(sequence),
@@ -91,9 +91,22 @@ class PublisherTests(unittest.TestCase):
     def test_release_visibility_wait_fails_immediately_on_wrong_revision(self):
         delays = []
         with self.assertRaisesRegex(ValueError, "exact-SHA"):
-            publisher.wait_for_release(lambda: {"draft": True, "target_commitish": "wrong", "prerelease": True},
+            publisher.wait_for_release(lambda: {"draft": True, "target_commitish": "wrong", "prerelease": False},
                 ready=lambda item: publisher.require_exact_draft(item, "exact"), sleep=delays.append)
         self.assertEqual(delays, [])
+
+    def test_stable_release_policy(self):
+        draft = {"draft": True, "target_commitish": "exact", "prerelease": False}
+        self.assertTrue(publisher.require_exact_draft(draft, "exact"))
+        with self.assertRaisesRegex(ValueError, "stable draft"):
+            publisher.require_exact_draft(dict(draft, prerelease=True), "exact")
+        calls = []
+        publisher.publish_stable(self.tag, lambda *args: calls.append(args))
+        self.assertEqual(calls, [("release", "edit", self.tag, "--draft=false", "--prerelease=false", "--latest")])
+        self.assertFalse(publisher.require_stable_publication(draft, "exact"))
+        self.assertTrue(publisher.require_stable_publication(dict(draft, draft=False), "exact"))
+        with self.assertRaisesRegex(ValueError, "metadata mismatch"):
+            publisher.require_stable_publication(dict(draft, draft=False, prerelease=True), "exact")
 
     def test_release_visibility_wait_can_observe_partial_inventory(self):
         stages = iter([{"assets": ["one"]}, {"assets": ["one", "two"]}])

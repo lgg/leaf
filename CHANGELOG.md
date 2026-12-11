@@ -1,5 +1,11 @@
 # Leaf — fork changelog
 
+## v2.0.0 — Stable releases
+
+- Publish complete verified cross-platform packages as stable releases marked latest; retain historical releases unchanged.
+- Direct README downloads now use permanent latest asset URLs; align the version badge and offline help with the current release.
+- Keep existing integrity checks and track real-device GUI acceptance separately in #11.
+
 ## v1.13.9 — 2026-12-11 (Plain version tags)
 
 - Use plain `vMAJOR.MINOR.PATCH` tags for future releases; preserve existing release tags and assets unchanged. The first plain-tag release requires a manual update from legacy Windows installations. New updater builds understand both formats.

@@ -113,9 +113,19 @@ def wait_for_release(find, *, ready, sleep=time.sleep, attempts=6):
 
 
 def require_exact_draft(release, sha):
-    require(release["draft"] and release["target_commitish"] == sha and release["prerelease"],
-            "Existing release is not an exact-SHA prerelease draft")
+    require(release["draft"] and release["target_commitish"] == sha and not release["prerelease"],
+            "Existing release is not an exact-SHA stable draft")
     return True
+
+
+def publish_stable(tag, command=gh):
+    command("release", "edit", tag, "--draft=false", "--prerelease=false", "--latest")
+
+
+def require_stable_publication(item, sha):
+    require(not item["prerelease"] and item["target_commitish"] == sha,
+            "Published release metadata mismatch")
+    return not item["draft"]
 
 
 def main():
@@ -147,8 +157,8 @@ def main():
     release = find_release()
     if release is None:
         gh("release", "create", tag, "--target", sha, "--title", f"Leaf {tag}",
-           "--draft", "--prerelease", "--notes",
-           f"Cross-platform preview built and tested on standard GitHub-hosted runners from {sha}. Windows 10/11 x64 portable and per-user Setup; Ubuntu/Linux x64 DEB and AppImage; universal macOS Intel/Apple Silicon DMG and APP archive. SHA-256 checksums included. Windows unsigned; macOS ad-hoc signed, not notarized. Manual GUI acceptance remains pending (#11).")
+           "--draft", "--prerelease=false", "--notes",
+           f"Cross-platform release built and tested on standard GitHub-hosted runners from {sha}. Windows 10/11 x64 portable and per-user Setup; Ubuntu/Linux x64 DEB and AppImage; universal macOS Intel/Apple Silicon DMG and APP archive. SHA-256 checksums included. Windows unsigned; macOS ad-hoc signed, not notarized. Manual GUI acceptance remains pending (#11).")
         release = wait_for_release(find_release, ready=lambda item: require_exact_draft(item, sha))
     require(release is not None, "Created release draft is not yet visible")
     require_exact_draft(release, sha)
@@ -171,14 +181,8 @@ def main():
     current_main()
     ensure_exact_tag(repo, tag, sha)
     current_main()
-    gh("release", "edit", tag, "--draft=false", "--prerelease")
-    def published_ready(item):
-        require(item["prerelease"] and item["target_commitish"] == sha, "Published release metadata mismatch")
-        if item["draft"]:
-            return False
-        return True
-
-    published = wait_for_release(find_release, ready=published_ready)
+    publish_stable(tag)
+    published = wait_for_release(find_release, ready=lambda item: require_stable_publication(item, sha))
     require(published is not None, "Release was not published")
     ref = api(f"repos/{repo}/git/ref/tags/{tag}")["object"]
     require(resolve_tag_object(repo, ref) == sha, "Published release tag mismatch")

@@ -18,7 +18,7 @@ These rules apply to human and automated contributors throughout the repository.
 
 ## Release definition of done
 
-All automated regression tests and platform-native tests pass for one exact commit; each release artifact is built on a standard GitHub-hosted runner and verified before publication. Publish only the full matrix with SHA-256 checksums. Do not label an unsigned/non-notarized preview stable or claim GUI acceptance without real-device evidence. See [release matrix](docs/RELEASE_MATRIX.md) and [audit ledger](docs/QUALITY_AUDIT.md).
+All automated regression tests and platform-native tests pass for one exact commit; each release artifact is built on a standard GitHub-hosted runner and verified before publication. Publish only the full matrix with SHA-256 checksums. Publish verified full-matrix releases as stable GitHub releases and mark them latest. Signing limitations and pending real-device GUI acceptance must be disclosed; do not claim GUI acceptance without evidence. See [release matrix](docs/RELEASE_MATRIX.md) and [audit ledger](docs/QUALITY_AUDIT.md).
 
 ## Staged audit discipline
 

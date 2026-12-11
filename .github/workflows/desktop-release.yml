@@ -74,7 +74,7 @@ jobs:
         with:
           name: leaf-macos-universal-release-candidate
           path: release-input/macos
-      - name: Verify all six packages and publish immutable prerelease
+      - name: Verify all six packages and publish immutable stable release
         if: steps.version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
