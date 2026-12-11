@@ -25,10 +25,10 @@ jobs:
           node-version: '22'
       - name: Install Rust targets and Tauri CLI
         run: |
-          rustup update stable
-          rustup default stable
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          npm install --global @tauri-apps/cli@2
+          npm install --global @tauri-apps/cli@2.13.0
 
       - name: Generate native macOS icon with built-in Apple tools
         run: |
@@ -53,13 +53,14 @@ jobs:
           node desktop/stage.cjs
           test -s src-tauri/icons/icon.png
           test -s src-tauri/icons/icon.icns
-          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo test --manifest-path src-tauri/Cargo.toml --locked
 
       - name: Build universal Apple Silicon and Intel app and DMG
         run: |
           set -euo pipefail
           # Uses ad-hoc Apple signature ("-"), not an identity certificate or notarization.
-          tauri build --ci --features custom-protocol --target universal-apple-darwin --bundles app,dmg --config src-tauri/tauri.macos.conf.json
+          tauri build --ci --features custom-protocol --target universal-apple-darwin --bundles app,dmg --config src-tauri/tauri.macos.conf.json -- --locked
+          git diff --exit-code -- src-tauri/Cargo.lock
           root=src-tauri/target/universal-apple-darwin/release/bundle
           test -d "$root/macos/Leaf.app" || { echo "::error::Missing universal .app"; exit 1; }
           appbin="$root/macos/Leaf.app/Contents/MacOS/leaf-desktop"

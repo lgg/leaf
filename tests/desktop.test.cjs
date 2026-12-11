@@ -1115,3 +1115,26 @@ test('native startup migrates legacy drafts even with launch files and persists 
     assert.equal(document.body.inert,false);
   }
 });
+
+
+test('explicit legacy recovery is available after migration and never overwrites current drafts', () => {
+  const bridge=fs.readFileSync(path.join(root,'desktop','desktop-bridge.js'),'utf8');
+  const start=bridge.indexOf('  function legacyDraftChoices(');
+  const end=bridge.indexOf('  const browserRecoveryRow=',start);
+  assert.ok(start>=0&&end>start);
+  const records=[{workspace:{tabs:[{name:'same',content:'draft'},{name:'same',content:'draft\r\n'},{name:'old',content:'old text'},{name:'old',content:'old text'},{name:'help',content:'help',readonly:true}]}},{workspace:{tabs:[{name:'autosave',content:'unsaved'}]}}];
+  const tabs=[{id:1,name:'same',content:'draft',dirty:true}];
+  const notices=[],calls=[];
+  let capacity=false;
+  const api=new Function('tabs','records','notices','calls','capacity',
+    "let restoring=false,closing=false,nativeOpenPending=false,nextTabId=2;function saveActiveTabState(){}function canAddDocumentTab(){return capacity()}function legacyWorkspaceRecords(){return records}function prompt(){return '2'}function workspaceNotice(s){notices.push(s)}function switchTab(id){calls.push(id)}function scheduleSession(){calls.push('persist')}function safeError(e){return String(e)}"+
+    bridge.slice(start,end)+";return {legacyDraftChoices,recoverLegacyDraft};")(tabs,records,notices,calls,()=>capacity);
+  assert.deepEqual(api.legacyDraftChoices(records,tabs).map(x=>x.name),['same','old','autosave']);
+  assert.equal(api.recoverLegacyDraft(),false);assert.equal(tabs.length,1);
+  capacity=true;assert.equal(api.recoverLegacyDraft(),true);
+  assert.equal(tabs[0].content,'draft');assert.equal(tabs[1].content,'old text');
+  assert.equal(tabs[1].nativePath,null);assert.equal(tabs[1].dirty,true);
+  assert.deepEqual(calls,[2,'persist']);
+  assert.equal(records[0].workspace.tabs.length,5);
+  assert.deepEqual(api.legacyDraftChoices(records,tabs).map(x=>x.name),['same','autosave']);
+});

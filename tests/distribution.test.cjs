@@ -38,8 +38,8 @@ test('one entrypoint uses only standard hosted runners and read-only builds', ()
 test('release builds enable Tauri production protocol instead of embedding development directories', () => {
   assert.match(read('src-tauri/Cargo.toml'), /custom-protocol = \["tauri\/custom-protocol"\]/);
   const win = workflow('desktop-windows');
-  assert.match(win, /@\('build','--release','--manifest-path','src-tauri\/Cargo\.toml','--features','custom-protocol'\)/);
-  assert.match(win, /@\('test','--manifest-path','src-tauri\/Cargo\.toml','--features','custom-protocol'\)/);
+  assert.match(win, /@\('build','--release','--manifest-path','src-tauri\/Cargo\.toml','--features','custom-protocol','--locked'\)/);
+  assert.match(win, /@\('test','--manifest-path','src-tauri\/Cargo\.toml','--features','custom-protocol','--locked'\)/);
   for (const platform of ['desktop-linux', 'desktop-macos']) assert.match(workflow(platform), /tauri build --ci --features custom-protocol/);
 });
 
@@ -76,4 +76,24 @@ test('publisher verifies exact source, complete inventory and remote digests bef
   for (const name of ['leaf-windows-portable-smoke-test','leaf-windows-user-setup','leaf-linux-x64-release-candidate','leaf-macos-universal-release-candidate']) assert.ok(release.includes(name));
   for (const text of ['Producer SHA-256 mismatch','Native updater tag does not match release','Remote asset digest or size mismatch','require(len(packages) == 6','current_main()','ensure_exact_tag(repo, tag, sha)','--draft=false','--prerelease','SHA256SUMS.txt']) assert.ok(publisher.includes(text));
   assert.doesNotMatch(publisher, /--clobber/);
+});
+
+
+test('native builds use committed dependencies and pinned Rust/CLI, without duplicating Ubuntu web tests', () => {
+  const lock=read('src-tauri/Cargo.lock');
+  const config=JSON.parse(read('src-tauri/tauri.conf.json'));
+  assert.ok(lock.includes('name = "leaf-desktop"\nversion = "'+config.version+'"'));
+  for(const platform of ['desktop-windows','desktop-linux','desktop-macos']){
+    const source=workflow(platform);
+    assert.ok(source.includes('rustup toolchain install 1.100.1 --profile minimal'));
+    assert.ok(source.includes('rustup default 1.100.1'));
+    assert.ok(source.includes('--locked'));
+    if(platform!=='desktop-windows'){
+      assert.ok(source.includes('@tauri-apps/cli@2.13.0'));
+      assert.ok(source.includes('git diff --exit-code -- src-tauri/Cargo.lock'));
+    }
+  }
+  assert.ok(workflow('web-pwa').includes('node --test tests/leaf.test.cjs'));
+  assert.ok(!workflow('desktop-linux').includes('tests/leaf.test.cjs'));
+  for(const platform of ['desktop-windows','desktop-macos'])assert.ok(workflow(platform).includes('tests/leaf.test.cjs'));
 });

@@ -22,11 +22,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Set up stable Rust
+      - name: Set up pinned Rust 1.100.1
         run: |
-          rustup update stable
+          rustup toolchain install 1.100.1 --profile minimal
           if ($LASTEXITCODE -ne 0) { throw 'Rust setup failed' }
-          rustup default stable
+          rustup default 1.100.1
           if ($LASTEXITCODE -ne 0) { throw 'Rust setup failed' }
 
       - name: Parse PowerShell build and update scripts
@@ -77,7 +77,7 @@ jobs:
       - name: Test native Rust code using existing Cargo
         run: |
           # Windows PowerShell 5.1 interprets Cargo's normal stderr as an error.
-          $run = Start-Process -FilePath (Get-Command cargo).Source -ArgumentList @('test','--manifest-path','src-tauri/Cargo.toml','--features','custom-protocol') -NoNewWindow -Wait -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP/leaf-test-out.log" -RedirectStandardError "$env:RUNNER_TEMP/leaf-test-err.log"
+          $run = Start-Process -FilePath (Get-Command cargo).Source -ArgumentList @('test','--manifest-path','src-tauri/Cargo.toml','--features','custom-protocol','--locked') -NoNewWindow -Wait -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP/leaf-test-out.log" -RedirectStandardError "$env:RUNNER_TEMP/leaf-test-err.log"
           if ($run.ExitCode -ne 0) {
             Get-Content "$env:RUNNER_TEMP/leaf-test-err.log" |
               Where-Object { $_ -match '^error(\[E[0-9]+\])?:' } |
@@ -89,7 +89,7 @@ jobs:
           }
           Write-Output "Native Rust tests passed"
 
-      - name: Retain generated Cargo lockfile for reproducibility review
+      - name: Retain pinned Cargo lockfile for reproducibility review
         uses: actions/upload-artifact@v4
         with:
           name: leaf-cargo-lock-review
@@ -178,7 +178,7 @@ jobs:
           # Strip the release symbol table so it cannot retain workstation
           # source/PDB paths. Keep all diagnostics locally in Cargo test logs.
           $env:CARGO_PROFILE_RELEASE_STRIP = 'symbols'
-          $run = Start-Process -FilePath (Get-Command cargo).Source -ArgumentList @('build','--release','--manifest-path','src-tauri/Cargo.toml','--features','custom-protocol') -NoNewWindow -Wait -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP/leaf-build-out.log" -RedirectStandardError "$env:RUNNER_TEMP/leaf-build-err.log"
+          $run = Start-Process -FilePath (Get-Command cargo).Source -ArgumentList @('build','--release','--manifest-path','src-tauri/Cargo.toml','--features','custom-protocol','--locked') -NoNewWindow -Wait -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP/leaf-build-out.log" -RedirectStandardError "$env:RUNNER_TEMP/leaf-build-err.log"
           if ($run.ExitCode -ne 0) {
             Get-Content "$env:RUNNER_TEMP/leaf-build-err.log" |
               Where-Object { $_ -match '^error(\[E[0-9]+\])?:' } |

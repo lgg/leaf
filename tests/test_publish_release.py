@@ -68,6 +68,34 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertIn("sha=correct", calls[0])
 
+    def test_release_visibility_wait_is_bounded_and_retries_only_absence(self):
+        draft = {"draft": True, "target_commitish": "exact", "prerelease": True}
+        sequence = iter([None, None, draft])
+        delays = []
+        result = publisher.wait_for_release(lambda: next(sequence),
+            ready=lambda item: publisher.require_exact_draft(item, "exact"), sleep=delays.append)
+        self.assertEqual(result, draft)
+        self.assertEqual(delays, [1, 2])
+        delays.clear()
+        self.assertIsNone(publisher.wait_for_release(lambda: None,
+            ready=lambda _: self.fail("no release"), sleep=delays.append, attempts=3))
+        self.assertEqual(delays, [1, 2])
+
+    def test_release_visibility_wait_fails_immediately_on_wrong_revision(self):
+        delays = []
+        with self.assertRaisesRegex(ValueError, "exact-SHA"):
+            publisher.wait_for_release(lambda: {"draft": True, "target_commitish": "wrong", "prerelease": True},
+                ready=lambda item: publisher.require_exact_draft(item, "exact"), sleep=delays.append)
+        self.assertEqual(delays, [])
+
+    def test_release_visibility_wait_can_observe_partial_inventory(self):
+        stages = iter([{"assets": ["one"]}, {"assets": ["one", "two"]}])
+        delays = []
+        result = publisher.wait_for_release(lambda: next(stages),
+            ready=lambda item: len(item["assets"]) == 2, sleep=delays.append)
+        self.assertEqual(result["assets"], ["one", "two"])
+        self.assertEqual(delays, [1])
+
 
 if __name__ == "__main__":
     unittest.main()
