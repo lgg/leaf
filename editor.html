@@ -1863,7 +1863,7 @@ See [platform requirements and release policy](https://github.com/lgg/leaf/blob/
 - **iPhone/iPad:** Safari → Share → Add to Home Screen; select **Open as Web App** if offered.
 - **Android:** Chrome → **Install app** or **Add to Home Screen**.
 - **Offline:** load once with internet, let the service worker cache the editor, then reopen without internet. Web fonts may fall back to bundled/system fonts.
-- **Data:** browser drafts and preferences live in that browser's own localStorage; they do not synchronize across devices. Export important Markdown files for durable backups.
+- **Data:** browser drafts live in that browser's transactional IndexedDB recovery database; preferences remain in localStorage. Legacy draft records are migrated without deleting their original copies. Data does not synchronize across devices. Export important Markdown files for durable backups.
 
 ### Distraction-free mobile layout
 
@@ -1922,8 +1922,8 @@ The unified workflow tests and packages all three platforms, validates exact-bui
 - Five independently toggleable status counters and optional empty-page hint.
 - Multiple document tabs with **independent filename, tab label and window title**.
 - **Document split view:** up to four horizontal text views. Right-click a title to open, move or remove views; drag titles between panes, drag dividers to resize (arrow keys also work). Removing a view keeps its tab open. Click a pane to edit its document; Markdown preview remains separate. Compact/mobile layouts temporarily show only the active document.
-- Debounced autosave of browser drafts (350 ms / maximum 2 s while typing), local recovery copies and protection against simultaneous browser workspaces.
-- Export active Markdown/text documents or a ZIP of all editable tabs.
+- Debounced asynchronous autosave of browser drafts (350 ms / maximum 2 s scheduling delay while typing), transactional recovery copies and protection against simultaneous browser workspaces. Page-close flushing is best-effort.
+- Export active Markdown/text documents or a ZIP of all editable tabs (up to 32 MB per archive, generated in a background worker).
 - Keyboard shortcuts, settings persistence, focus / Just Write modes.
 
 For deeper implementation notes, see [desktop architecture](docs/DESKTOP.md), [settings audit](docs/SETTINGS_AUDIT.md) and [changelog](CHANGELOG.md). Settings → About includes both repositories, a Star on GitHub action, Windows updates and an opt-in startup welcome-window toggle. The welcome window also retains credits, repositories, version and downloads. The window can always be opened manually using ··· About.
@@ -2192,13 +2192,86 @@ function parseMarkdown(md) {
 }
 
 function renderPreview() {
-  const value=editor.value;
-  if(renderPreview.lastValue===value)return;
-  // Bound DOM construction for very large documents without changing their text.
+  const value=editor.value,tab=getActiveTab();
+  if(renderPreview.lastValue===value&&renderPreview.lastTab===tab)return;
   if(value.length>2*1024*1024){
-    preview.textContent='Preview is disabled for documents over 2 Mi UTF-16 code units. Editing and saving remain available.';
-  }else preview.innerHTML=parseMarkdown(value);
-  renderPreview.lastValue=value;
+    preview.textContent='Preview is disabled above 2 Mi UTF-16 code units. Editing and saving remain available.';
+    renderPreview.lastValue=value;renderPreview.lastTab=tab;return;
+  }
+  if(value.length<=4096){
+    preview.innerHTML=parseMarkdown(value);
+    renderPreview.lastValue=value;renderPreview.lastTab=tab;return;
+  }
+  if(renderPreview.lastTab!==tab)preview.textContent='Rendering preview…';
+  queueLargePreview(value,tab);
+}
+
+function runBackgroundTextJob(source,payload,timeoutMs){
+  if(typeof Worker!=='function')return Promise.reject(new Error('Background worker unavailable.'));
+  return new Promise((resolve,reject)=>{
+    let worker,url,timer,settled=false;
+    const finish=(error,result)=>{
+      if(settled)return;settled=true;
+      clearTimeout(timer);
+      if(worker)worker.terminate();
+      if(url)URL.revokeObjectURL(url);
+      if(error)reject(new Error(error));else resolve(result);
+    };
+    try{
+      url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
+      worker=new Worker(url);
+      worker.onmessage=event=>finish(event.data.error,event.data.result);
+      worker.onerror=()=>finish('Background processing failed.');
+      worker.onmessageerror=()=>finish('Background response was invalid.');
+      timer=setTimeout(()=>finish('Background processing exceeded its time limit.'),timeoutMs);
+      worker.postMessage(payload);
+    }catch(error){finish(String(error.message||error));}
+  });
+}
+
+// Keep only the most recent request while a worker is busy. Repeating an
+// identical request does not allocate another worker or another text copy.
+function createLatestTextJob(work,deliver,failed){
+  let active=null,latest=null;
+  async function pump(){
+    while(latest){
+      const job=latest;latest=null;active=job;
+      try{
+        const result=await work(job);
+        if(!latest)deliver(job,result);
+      }catch(error){if(!latest)failed(job,error);}
+      finally{active=null;}
+    }
+  }
+  return job=>{
+    if((latest&&latest.value===job.value&&latest.tab===job.tab&&latest.kind===job.kind)||
+       (!latest&&active&&active.value===job.value&&active.tab===job.tab&&active.kind===job.kind))return;
+    latest=job;if(!active)pump();
+  };
+}
+function previewWorkerSource(){
+  return [markdownAttr,markdownEscape,markdownTarget,markdownInline,parseMarkdown].map(fn=>fn.toString()).join('\n')+
+    '\nself.onmessage=e=>{try{const result=parseMarkdown(e.data);if(result.length>4*1024*1024)throw Error("Preview output exceeds its display limit.");self.postMessage({result});}catch(error){self.postMessage({error:String(error.message||error)});}};';
+}
+function queueLargePreview(value,tab){
+  if(!queueLargePreview.submit){
+    const source=previewWorkerSource();
+    const isCurrent=job=>currentMode!=='write'&&getActiveTab()===job.tab&&editor.value===job.value;
+    queueLargePreview.submit=createLatestTextJob(
+      job=>runBackgroundTextJob(source,job.value,8000),
+      (job,html)=>{
+        if(!isCurrent(job))return;
+        const pct=renderPreview.lastTab===job.tab?scrollFraction(preview):(documentSplitPositions.get(activeTabId)?.previewPct??0);
+        preview.innerHTML=html;renderPreview.lastValue=job.value;renderPreview.lastTab=job.tab;
+        requestAnimationFrame(()=>applyScrollPct(preview,pct,()=>isCurrent(job)));
+      },
+      (job,error)=>{
+        if(!isCurrent(job))return;
+        preview.textContent='Preview unavailable: '+error.message+' Your document is unchanged.';
+        renderPreview.lastValue=job.value;renderPreview.lastTab=job.tab;
+      });
+  }
+  queueLargePreview.submit({value,tab,kind:'preview'});
 }
 
 // ── Mode ─────────────────────────────────────────────────
@@ -2416,10 +2489,11 @@ document.addEventListener('keydown', e => {
 function countDocumentStats(text){
   if(countDocumentStats.lastText===text)return countDocumentStats.lastResult;
   let words=0,lines=1,inWord=false;
+  const whitespacePattern=/\s/;
   for(let i=0;i<text.length;i++){
     const c=text[i];
     if(c==='\n')lines++;
-    const whitespace=/\s/.test(c);
+    const whitespace=whitespacePattern.test(c);
     if(!whitespace&&!inWord)words++;
     inWord=!whitespace;
   }
@@ -2428,8 +2502,32 @@ function countDocumentStats(text){
   return result;
 }
 function updateStats() {
-  const text  = editor.value;
-  const counts=countDocumentStats(text);
+  const text=editor.value;
+  if(text.length>65536){
+    document.getElementById('char-count').textContent=text.length+' chars';
+    if(countDocumentStats.lastText===text)applyDocumentStats(text,countDocumentStats.lastResult);
+    else queueLargeStats(text,getActiveTab());
+    return;
+  }
+  applyDocumentStats(text,countDocumentStats(text));
+}
+function queueLargeStats(text,tab){
+  if(!queueLargeStats.submit){
+    const source=countDocumentStats.toString()+'\nself.onmessage=e=>{try{self.postMessage({result:countDocumentStats(e.data)});}catch(error){self.postMessage({error:String(error.message||error)});}};';
+    queueLargeStats.submit=createLatestTextJob(job=>runBackgroundTextJob(source,job.value,8000),(job,counts)=>{
+      if(getActiveTab()!==job.tab||editor.value!==job.value)return;
+      countDocumentStats.lastText=job.value;countDocumentStats.lastResult=counts;
+      applyDocumentStats(job.value,counts);
+      if(editor.selectionStart!==editor.selectionEnd)updateSelection();
+    },(job,error)=>{
+      if(getActiveTab()!==job.tab||editor.value!==job.value)return;
+      document.getElementById('word-count').textContent='Word count unavailable';
+      document.getElementById('line-count').textContent='Line count unavailable';
+    });
+  }
+  queueLargeStats.submit({value:text,tab,kind:'stats'});
+}
+function applyDocumentStats(text,counts){
   const words=counts.words;
   if (justPasted) {
     seedMilestones(words);
@@ -2459,18 +2557,68 @@ function updateSelection() {
   const charCountEl = document.getElementById('char-count');
   if (start !== end) {
     const sel   = editor.value.substring(start, end);
-    const words = sel.trim()==='' ? 0 : sel.trim().split(/\s+/).length;
-    wordCountEl.textContent = `${words} word${words!==1?'s':''} selected`;
+    if(sel.length>65536){
+      wordCountEl.textContent='Counting selected words…';
+      queueSelectionStats(sel,getActiveTab(),start,end);
+    }else{
+      const words=countSelectedWords(sel);
+      wordCountEl.textContent=`${words} word${words!==1?'s':''} selected`;
+    }
     charCountEl.textContent = `${sel.length} char${sel.length!==1?'s':''} selected`;
   } else {
     updateStats();
   }
 }
 
+function countSelectedWords(text){
+  let words=0,inWord=false;const whitespace=/\s/;
+  for(let i=0;i<text.length;i++){
+    const space=whitespace.test(text[i]);if(!space&&!inWord)words++;inWord=!space;
+  }
+  return words;
+}
+function queueSelectionStats(text,tab,start,end){
+  if(!queueSelectionStats.submit){
+    const source=countSelectedWords.toString()+'\nself.onmessage=e=>{try{self.postMessage({result:countSelectedWords(e.data)});}catch(error){self.postMessage({error:String(error.message||error)});}};';
+    const current=job=>getActiveTab()===job.tab&&editor.selectionStart===job.start&&editor.selectionEnd===job.end&&editor.value.slice(job.start,job.end)===job.value;
+    queueSelectionStats.submit=createLatestTextJob(job=>runBackgroundTextJob(source,job.value,8000),(job,words)=>{
+      if(current(job))document.getElementById('word-count').textContent=words+' word'+(words!==1?'s':'')+' selected';
+    },job=>{if(current(job))document.getElementById('word-count').textContent='Selected word count unavailable';});
+  }
+  queueSelectionStats.submit({value:text,tab,start,end,kind:'selection:'+start+':'+end});
+}
 function updateCursor() {
-  const text = editor.value.substring(0, editor.selectionStart);
-  const lines = text.split('\n');
-  document.getElementById('cursor-pos').textContent = `ln ${lines.length}, col ${lines[lines.length-1].length+1}`;
+  const value=editor.value,end=editor.selectionStart;
+  // Retain newline offsets for the current text rather than split a prefix
+  // on every cursor movement. Large-document indexing is performed off-thread.
+  if(updateCursor.text!==value){
+    updateCursor.text=value;updateCursor.offsets=null;
+    if(value.length>65536){
+      queueCursorIndex(value,getActiveTab());
+    }else updateCursor.offsets=newlineOffsets(value);
+  }
+  if(!updateCursor.offsets){
+    document.getElementById('cursor-pos').textContent='pos '+(end+1);return;
+  }
+  const offsets=updateCursor.offsets;
+  let low=0,high=offsets.length;
+  while(low<high){const mid=(low+high)>>>1;if(offsets[mid]<end)low=mid+1;else high=mid;}
+  document.getElementById('cursor-pos').textContent='ln '+(low+1)+', col '+(end-(low?offsets[low-1]+1:0)+1);
+}
+function newlineOffsets(value){
+  const result=[];
+  for(let at=value.indexOf('\n');at>=0;at=value.indexOf('\n',at+1))result.push(at);
+  return result;
+}
+function queueCursorIndex(value,tab){
+  if(!queueCursorIndex.submit){
+    const source=newlineOffsets.toString()+'\nself.onmessage=e=>{try{const result=Uint32Array.from(newlineOffsets(e.data));self.postMessage({result},[result.buffer]);}catch(error){self.postMessage({error:String(error.message||error)});}};';
+    queueCursorIndex.submit=createLatestTextJob(job=>runBackgroundTextJob(source,job.value,8000),(job,result)=>{
+      if(getActiveTab()!==job.tab||editor.value!==job.value)return;
+      updateCursor.offsets=result;updateCursor();
+    },job=>{if(getActiveTab()===job.tab&&editor.value===job.value)document.getElementById('cursor-pos').textContent='Line index unavailable';});
+  }
+  queueCursorIndex.submit({value,tab,kind:'cursor'});
 }
 
 // ── Save / Open ───────────────────────────────────────────
@@ -2867,13 +3015,17 @@ function makeMarkdownZip(entries, maxBytes=32*1024*1024) {
 
 function createMarkdownZipWorker(entries){
   if(typeof Worker!=='function')return Promise.reject(new Error('Background ZIP export is unavailable in this browser.'));
+  const minimum=entries.reduce((total,entry)=>total+entry.content.length+entry.name.length+76,22);
+  if(minimum>32*1024*1024)return Promise.reject(new Error('ZIP export exceeds the 32 MB limit. Export smaller groups of documents.'));
   const source='const ZIP_CRC32_TABLE=Uint32Array.from('+JSON.stringify(Array.from(ZIP_CRC32_TABLE))+');\n'+
     zipCrc32.toString()+'\n'+makeMarkdownZip.toString()+
     '\nself.onmessage=async e=>{try{const bytes=await makeMarkdownZip(e.data).arrayBuffer();self.postMessage({bytes},[bytes]);}catch(error){self.postMessage({error:String(error.message||error)});}};';
   return new Promise((resolve,reject)=>{
     const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
-    let worker;
+    let worker,timer,settled=false;
     const finish=(error,bytes)=>{
+      if(settled)return;settled=true;
+      clearTimeout(timer);
       if(worker)worker.terminate();
       URL.revokeObjectURL(url);
       if(error)reject(new Error(error));else resolve(bytes);
@@ -2883,6 +3035,7 @@ function createMarkdownZipWorker(entries){
       worker.onmessage=e=>finish(e.data.error,e.data.bytes);
       worker.onerror=()=>finish('Background ZIP export failed.');
       worker.onmessageerror=()=>finish('Background ZIP result could not be decoded.');
+      timer=setTimeout(()=>finish('Background ZIP export exceeded its time limit.'),15000);
       worker.postMessage(entries);
     }catch(error){finish(String(error.message||error));}
   });
@@ -4822,14 +4975,26 @@ function createWorkspaceStore(db) {
       const req=store.get(key);req.onsuccess=()=>done(req.result||null);
     });
   }
+  function sameWorkspace(a,b){
+    if(a===b)return true;
+    if(!a||!b||a.activeTabId!==b.activeTabId||a.version!==b.version||a.tabs?.length!==b.tabs?.length||!Array.isArray(a.tabs)||!Array.isArray(b.tabs))return false;
+    const fields=['id','name','label','browserTitle','content','dirty','readonly','webOpened'];
+    return a.tabs.every((tab,i)=>fields.every(field=>(tab[field]??null)===(b.tabs[i][field]??null)));
+  }
   function save(expected,writerKey,workspace,revision,savedAt){
     return transaction('readwrite',(store,done)=>{
       const req=store.get('primary');
       req.onsuccess=()=>{
         const primary=req.result;
         if((primary?.revision??null)!==expected){
-          store.put(record(writerKey,workspace,revision,savedAt));
-          done({conflict:true,revision:expected});return;
+          const journal=store.get(writerKey);
+          journal.onsuccess=()=>{
+            if(!sameWorkspace(journal.result?.workspace,workspace))store.put(record(writerKey,workspace,revision,savedAt));
+            done({conflict:true,revision:expected});
+          };return;
+        }
+        if(primary&&sameWorkspace(primary.workspace,workspace)){
+          done({conflict:false,revision:expected});return;
         }
         store.put(record('primary',workspace,revision,savedAt));
         store.delete(writerKey);
@@ -4875,7 +5040,7 @@ function createWorkspaceStore(db) {
           const previous=primary.result;
           if(previous)store.put({...previous,key:'history:'+revision+':primary',savedAt});
           // Do not discard the current window's draft if primary belongs to another window.
-          store.put(record('history:'+revision+':live',live,revision+':live',savedAt));
+          if(!previous||!sameWorkspace(previous.workspace,live))store.put(record('history:'+revision+':live',live,revision+':live',savedAt));
           store.put(record('primary',chosen.result.workspace,revision,savedAt));
           done({revision,workspace:chosen.result.workspace});
         };
@@ -4918,6 +5083,7 @@ let browserWorkspaceSequence=0;
 function nextWorkspaceRevision(){return workspaceWriterId+':'+(++browserWorkspaceSequence);}
 function legacyWorkspaceRecords(){
   const records=[];
+  const legacyPrimary=localStorage.getItem(WORKSPACE_KEY);
   const add=(key,raw)=>{
     if(raw===null)return;
     let workspace;
@@ -4929,12 +5095,12 @@ function legacyWorkspaceRecords(){
       records.push({key:'evidence:'+key,raw,revision:nextWorkspaceRevision()});
     }
   };
-  add('primary',localStorage.getItem(WORKSPACE_KEY));
+  add('primary',legacyPrimary);
   for(let i=0;i<localStorage.length;i++){
     const key=localStorage.key(i);
     if(key?.startsWith(WORKSPACE_CONFLICT_PREFIX)){
       const raw=localStorage.getItem(key);
-      if(raw!==localStorage.getItem(WORKSPACE_KEY))add('legacy:'+key,raw);
+      if(raw!==legacyPrimary)add('legacy:'+key,raw);
     }
   }
   const autosave=localStorage.getItem(AUTOSAVE_KEY);
@@ -5141,7 +5307,7 @@ async function initializeBrowserWorkspace(){
     browserWorkspaceRestoring=false;document.body.inert=false;
     checkJustWrite();if(justWriteActive)renderTabs();
     if(!isLeafMobile())editor.focus();
-    if(browserWorkspaceStore)persistWorkspace();
+    if(browserWorkspaceStore&&browserWorkspaceRevision===null&&tabs.some(tab=>!tab.readonly&&(tab.dirty||tab.content)))persistWorkspace();
   }
 }
 

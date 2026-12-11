@@ -33,7 +33,7 @@ if (Test-Path -LiteralPath $registry) { Remove-Item -LiteralPath $registry -Recu
 Remove-Item -LiteralPath (Join-Path $dir 'uninstall-leaf.ps1') -Force
 } finally { $setupLock.Dispose() }
 Remove-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
-if ((Get-ChildItem -LiteralPath $dir -Force | Measure-Object).Count -eq 0) { Remove-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue }
+try { [IO.Directory]::Delete($dir,$false) } catch [IO.IOException] {}
 ";
     [STAThread]
     private static int Main(string[] args)
@@ -160,12 +160,14 @@ if ((Get-ChildItem -LiteralPath $dir -Force | Measure-Object).Count -eq 0) { Rem
         string displaced = prefix + ".displaced";
         bool existed = File.Exists(destination);
         if (existed) File.Copy(destination, snapshot, false);
+        bool applied = false;
         undo.Add(delegate {
             if (!existed)
             {
-                if (File.Exists(destination)) File.Delete(destination);
+                if (applied && File.Exists(destination)) File.Delete(destination);
                 return;
             }
+            if (!applied && !File.Exists(displaced) && File.Exists(destination)) return;
             string original = File.Exists(displaced) ? displaced : snapshot;
             string restore = prefix + ".restore";
             File.Copy(original, restore, false);
@@ -175,6 +177,7 @@ if ((Get-ChildItem -LiteralPath $dir -Force | Measure-Object).Count -eq 0) { Rem
         });
         if (existed) File.Replace(source, destination, displaced, false);
         else File.Move(source, destination);
+        applied = true;
     }
 
     private static readonly string[] RegistryNames = {

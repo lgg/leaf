@@ -16,3 +16,13 @@ Baseline: 0b465ce1532e70ca57b5b986275b5cfef4ad8e84. This is a source review and 
 | Superficial tests and overstrong comments | Add behavioral regressions, repair stale settings and filesystem comments, retain useful safety commentary. Further real-WebView tests and full profiling remain part of manual acceptance. |
 
 Browser writes now use asynchronous IndexedDB transactions; lifecycle flush remains best-effort. Existing-file replacement retains the actual displaced object on detected conflict, but cannot provide universal compare-and-swap against unrelated writers or all filesystem implementations. Unsupported exchange fails closed. Never delete recovery evidence merely to enforce a storage quota.
+
+## Second-pass implementation
+
+- Explicit Save requests are coalesced per document/mode, including a bounded follow-up after an in-flight write.
+- Large preview, document/selection statistics and cursor indexing run through latest-request workers with time limits; preview has explicit input/output limits. ZIP export uses a capped worker and raw Tauri IPC. Small-document editing remains synchronous.
+- Markdown subset now preserves intraword underscores, titled/balanced links, nested lists, numbering and tables; complete CommonMark conformance is not claimed.
+- Browser IndexedDB migration, save, restore, conflict journal and historical deletion are transactional. Mocked transaction tests cover aborts, concurrent windows and idempotence; real browser migration/GUI testing is pending.
+- Existing-file replacement keeps the actual displaced file on conflicting revisions or ambiguous platform errors. Windows installer uses a managed-resource rollback stack and an isolated self-test; portable updater verifies rollback hashes and exposes a user-controlled timeout recovery path.
+- Failed native close registration disables editing; old independent recovery copies are imported even without a valid primary. macOS invalid-UTF-8 pathname tests accommodate filesystems that refuse creating the path.
+- No new CI launched during the staged audit. Native compilation, real-device tests, resource profiling and cross-browser lifecycle checks are required before merge. No claim of universal filesystem atomicity or crash-proof browser shutdown.

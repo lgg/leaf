@@ -52,7 +52,7 @@ See [platform requirements and release policy](https://github.com/lgg/leaf/blob/
 - **iPhone/iPad:** Safari → Share → Add to Home Screen; select **Open as Web App** if offered.
 - **Android:** Chrome → **Install app** or **Add to Home Screen**.
 - **Offline:** load once with internet, let the service worker cache the editor, then reopen without internet. Web fonts may fall back to bundled/system fonts.
-- **Data:** browser drafts and preferences live in that browser's own localStorage; they do not synchronize across devices. Export important Markdown files for durable backups.
+- **Data:** browser drafts live in that browser's transactional IndexedDB recovery database; preferences remain in localStorage. Legacy draft records are migrated without deleting their original copies. Data does not synchronize across devices. Export important Markdown files for durable backups.
 
 ### Distraction-free mobile layout
 
@@ -111,8 +111,8 @@ The unified workflow tests and packages all three platforms, validates exact-bui
 - Five independently toggleable status counters and optional empty-page hint.
 - Multiple document tabs with **independent filename, tab label and window title**.
 - **Document split view:** up to four horizontal text views. Right-click a title to open, move or remove views; drag titles between panes, drag dividers to resize (arrow keys also work). Removing a view keeps its tab open. Click a pane to edit its document; Markdown preview remains separate. Compact/mobile layouts temporarily show only the active document.
-- Debounced autosave of browser drafts (350 ms / maximum 2 s while typing), local recovery copies and protection against simultaneous browser workspaces.
-- Export active Markdown/text documents or a ZIP of all editable tabs.
+- Debounced asynchronous autosave of browser drafts (350 ms / maximum 2 s scheduling delay while typing), transactional recovery copies and protection against simultaneous browser workspaces. Page-close flushing is best-effort.
+- Export active Markdown/text documents or a ZIP of all editable tabs (up to 32 MB per archive, generated in a background worker).
 - Keyboard shortcuts, settings persistence, focus / Just Write modes.
 
 For deeper implementation notes, see [desktop architecture](docs/DESKTOP.md), [settings audit](docs/SETTINGS_AUDIT.md) and [changelog](CHANGELOG.md). Settings → About includes both repositories, a Star on GitHub action, Windows updates and an opt-in startup welcome-window toggle. The welcome window also retains credits, repositories, version and downloads. The window can always be opened manually using ··· About.

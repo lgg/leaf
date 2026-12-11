@@ -110,8 +110,10 @@ function DownloadAsset([System.Net.Http.HttpClient]$client, [string]$url, [strin
     $hasher = [Security.Cryptography.SHA256]::Create()
     $buf = New-Object byte[] 65536
     $total = 0L
+    $downloadDeadline = New-Object System.Threading.CancellationTokenSource
+    $downloadDeadline.CancelAfter(180000)
     try {
-      while (($n = $stream.Read($buf,0,$buf.Length)) -gt 0) {
+      while (($n = $stream.ReadAsync($buf,0,$buf.Length,$downloadDeadline.Token).GetAwaiter().GetResult()) -gt 0) {
         $total += $n
         if ($total -gt $maxAssetSize) { Fail 'Downloaded asset exceeded its maximum size.' }
         $file.Write($buf,0,$n)
@@ -123,7 +125,7 @@ function DownloadAsset([System.Net.Http.HttpClient]$client, [string]$url, [strin
       if ($total -ne $expectedSize -or $digest -ne $hash) {
         Fail 'Downloaded file did not match GitHub SHA-256 and size.'
       }
-    } finally { $hasher.Dispose(); $file.Dispose(); $stream.Dispose() }
+    } finally { $downloadDeadline.Dispose(); $hasher.Dispose(); $file.Dispose(); $stream.Dispose() }
   } finally { $response.Dispose() }
 }
 function WaitForPortableReady($child, [string]$marker, [int]$seconds) {
@@ -235,6 +237,7 @@ if ($Mode -eq 'Apply') {
         $marker = Join-Path ([IO.Path]::GetDirectoryName($Package)) ('.leaf-ready-' + [Guid]::NewGuid().ToString('N') + '.signal')
         $oldReady = $env:LEAF_UPDATE_READY_FILE
         $child = $null
+        $allowRollback = $true
         try {
           $env:LEAF_UPDATE_READY_FILE = $marker
           $child = Start-Process -FilePath $Target -PassThru
@@ -247,14 +250,14 @@ if ($Mode -eq 'Apply') {
                 'Leaf update recovery',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning)
               if ($answer -eq [System.Windows.Forms.DialogResult]::Yes) {
                 [void]$child.WaitForExit(120000)
-              }
+              } else { $allowRollback = $false }
             }
             Fail 'New Leaf did not confirm successful startup.'
           }
           Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
         } catch {
           # Never terminate a live editor just to roll back: it could hold new edits.
-          if ($null -eq $child -or $child.HasExited) {
+          if ($allowRollback -and ($null -eq $child -or $child.HasExited)) {
             if ((Sha256 $backup) -ne $oldHash -or (Sha256 $Target) -ne $newHash) { Fail 'Update files changed; automatic rollback was blocked.' }
             $failedUpdate = Join-Path ([IO.Path]::GetDirectoryName($Target)) ('.leaf-failed-update-' + [Guid]::NewGuid().ToString('N') + '.exe')
             [IO.File]::Replace($backup,$Target,$failedUpdate,$false)

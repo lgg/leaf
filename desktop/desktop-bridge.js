@@ -419,6 +419,7 @@
     const body=document.body;
     body.inert=true;
     body.setAttribute('aria-busy','true');
+    let readyPending=false;
     try {
       const data = await invoke('desktop_restore');
       if (!(data.tabs && data.tabs.length) && !(data.launchFiles || []).length) {
@@ -501,10 +502,7 @@
         if (notices.length) workspaceNotice(notices.join(' ') + ' Use Save As to choose new paths.');
       }
       for (const doc of data.launchFiles || []) showDocument(doc);
-      if(data.updateReadinessPending===true){
-        try {await invoke('desktop_confirm_update_ready');}
-        catch(_){workspaceNotice('Update startup could not be confirmed. The previous executable is retained for recovery.');}
-      }
+      readyPending=data.updateReadinessPending===true;
     } catch (error) {
       sessionRecoveryBlocked = true;
       workspaceNotice('Native recovery cannot be read. The original recovery file has not been overwritten. Save As any new drafts before closing. ' + safeError(error));
@@ -512,6 +510,10 @@
       restoring = false;
       body.inert=false;body.removeAttribute('aria-busy');
       if (!sessionRecoveryBlocked) scheduleSession();
+    }
+    if(readyPending&&!sessionRecoveryBlocked){
+      try{await invoke('desktop_confirm_update_ready');}
+      catch(_){workspaceNotice('Update startup could not be confirmed. The previous executable is retained for recovery.');}
     }
   }
 
@@ -702,7 +704,10 @@
       body.inert=false;
       updateApproved = false;
       if (updateStatus) updateStatus.textContent =
-        'Update could not start safely. Your documents are intact; try again.';
+        'Update could not start safely. Your documents are intact; verify the download again before retrying.';
+      downloadedUpdate=null;
+      installButton.hidden=true;
+      if(downloadButton){downloadButton.hidden=false;downloadButton.disabled=false;}
       installButton.disabled = false;
     }
   });

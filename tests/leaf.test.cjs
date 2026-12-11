@@ -2069,3 +2069,22 @@ test('ZIP size limit is enforced before emitting an oversized archive',()=>{
   const make=new Function('TextEncoder','Blob',source+';return makeMarkdownZip;')(TextEncoder,Blob);
   assert.throws(()=>make([{name:'a.md',content:'x'.repeat(200)}],128),/32 MB/);
 });
+
+test('latest text processing keeps one running and one newest pending request and ignores obsolete results',async()=>{
+  const source=between('function createLatestTextJob(', 'function previewWorkerSource()');
+  const create=new Function(source+';return createLatestTextJob;')();
+  const pending=[],delivered=[],tab={};
+  const submit=create(job=>new Promise(resolve=>pending.push({job,resolve})),(job,result)=>delivered.push(result),()=>{throw Error('unexpected failure');});
+  submit({value:'A',tab,kind:'preview'});submit({value:'A',tab,kind:'preview'});
+  submit({value:'B',tab,kind:'preview'});submit({value:'C',tab,kind:'preview'});
+  assert.equal(pending.length,1);pending.shift().resolve('A');await Promise.resolve();
+  assert.equal(pending.length,1);assert.equal(pending[0].job.value,'C');
+  pending.shift().resolve('C');await Promise.resolve();
+  assert.deepEqual(delivered,['C']);
+});
+test('unchanged transactional snapshots retain their existing durable revision',async()=>{
+  const {store,data}=workspaceStoreForTest();
+  await store.save(null,'writer:a',recoveryDraft('A'),'a1','2026-12-11T00:00:00Z');
+  const second=await store.save('a1','writer:a',recoveryDraft('A'),'a2','2026-12-11T00:01:00Z');
+  assert.equal(second.revision,'a1');assert.equal(data.get('primary').revision,'a1');
+});

@@ -77,7 +77,12 @@ fn script_path(app: &tauri::AppHandle) -> Result<PathBuf,String> {
     let folder = app.path().app_cache_dir().map_err(|_| "Cannot locate Leaf cache.")?.join("updates");
     fs::create_dir_all(&folder).map_err(|_| "Cannot create Leaf updater directory.")?;
     let file = folder.join(format!("leaf-update-agent-{}.ps1", CURRENT_TAG));
-    if fs::read(&file).ok().as_deref() == Some(HELPER.as_bytes()) { return Ok(file); }
+    if let Ok((handle,_))=super::open_regular_file(&file){
+        let mut existing=Vec::new();
+        if handle.take(HELPER.len() as u64+1).read_to_end(&mut existing).is_ok()&&existing==HELPER.as_bytes(){
+            return Ok(file);
+        }
+    }
     let mut temp = tempfile::NamedTempFile::new_in(&folder).map_err(|_| "Cannot prepare updater helper.")?;
     temp.write_all(HELPER.as_bytes()).and_then(|_| temp.as_file().sync_all())
         .map_err(|_| "Cannot prepare updater helper.")?;
