@@ -625,9 +625,9 @@ test('native Windows updater checks prereleases and requires separate download a
   assert.ok(helper.includes("if ($Mode -eq 'Apply')"));
   assert.ok(bridge.includes('setTimeout(() => { checkUpdates(false)'));
   assert.ok(bridge.includes('await flushSession()'));
-  assert.ok(bridge.includes('await tauri.window.getCurrentWindow().close()'));
-  assert.ok(bridge.includes('updateApproved = true'));
-  assert.ok(bridge.includes('if (!updateApproved && tabs.some'));
+  assert.ok(rust.includes('app.exit(0)'));
+  assert.ok(!bridge.includes('updateApproved'));
+  assert.ok(bridge.includes('if (tabs.some(tab => tab.dirty) &&'));
   assert.ok(main.includes('desktop_updater::desktop_installation_mode'));
   assert.ok(rust.includes('fn desktop_installation_mode() -> Result<String,String>'));
   assert.ok(bridge.includes("'desktop_installation_mode'"));
@@ -961,36 +961,34 @@ test('updater freezes editor and waits for accepted saves before recovery and ha
   const start=bridge.indexOf("  if (installButton) installButton.addEventListener('click', async () => {");
   const end=bridge.indexOf('  // One lightweight check after restoration',start);
   assert.ok(start>=0&&end>start);
-  for (const failRecovery of [false,true]) {
+  for (const failure of ['none','recovery','handoff']) {
     const body={inert:false}, order=[];
     let install,releaseSave;
     const queue=new Promise(resolve=>releaseSave=resolve);
     const button={disabled:false,addEventListener:(_event,handler)=>{install=handler}};
-    const invoke=async(command)=>{order.push(command)};
-    const tauri={window:{getCurrentWindow:()=>({close:async()=>{order.push('close');assert.equal(body.inert,true)}})}};
-    const getState=new Function('installButton','document','confirm','saveQueue','flushSession','invoke','tauri','order',
-      "let downloadedUpdate={mode:'portable',tag:'test'},closing=false,restoring=false,nativeOpenPending=false,updateApproved=false,updateStatus=null,downloadButton={hidden:true,disabled:true};let checking=false,downloading=false;"+
+    const invoke=async(command)=>{order.push(command);assert.equal(body.inert,true);if(failure==='handoff')throw Error('handoff failed')};
+    const getState=new Function('installButton','document','confirm','saveQueue','flushSession','invoke','order',
+      "let downloadedUpdate={mode:'portable',tag:'test'},closing=false,restoring=false,nativeOpenPending=false,updateStatus=null,downloadButton={hidden:true,disabled:true};let checking=false,downloading=false;"+
       "function saveActiveTabState(){order.push('snapshot')}function leaveDocumentComposition(){order.push('composition')}"+
-      bridge.slice(start,end)+";return ()=>({closing,updateApproved,downloadedUpdate,downloadButton});")(
-        button,{body},()=>true,queue,async()=>{order.push('flush');if(failRecovery)throw Error('recovery failed')},invoke,tauri,order);
+      bridge.slice(start,end)+";return ()=>({closing,downloadedUpdate,downloadButton});")(
+        button,{body},()=>true,queue,async()=>{order.push('flush');if(failure==='recovery')throw Error('recovery failed')},invoke,order);
     const pending=install();
     assert.equal(body.inert,true);
     assert.equal(getState().closing,true);
     assert.deepEqual(order,[]);
     releaseSave();
     await pending;
-    if(failRecovery){
-      assert.deepEqual(order,['composition','snapshot','flush']);
+    if(failure!=='none'){
+      assert.deepEqual(order,['composition','snapshot','flush',...(failure==='handoff'?['desktop_apply_update']:[])]);
       assert.equal(body.inert,false);
       assert.equal(button.disabled,false);
-      assert.equal(getState().updateApproved,false);
       assert.equal(getState().downloadedUpdate,null);
       assert.equal(getState().downloadButton.hidden,false);
     }else{
-      assert.deepEqual(order,['composition','snapshot','flush','desktop_apply_update','close']);
-      assert.equal(getState().updateApproved,true);
+      assert.deepEqual(order,['composition','snapshot','flush','desktop_apply_update']);
+      assert.equal(body.inert,true);
     }
-    assert.equal(getState().closing,false);
+    assert.equal(getState().closing,failure==='none');
   }
 });
 
