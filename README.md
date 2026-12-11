@@ -9,8 +9,7 @@
 A quiet, distraction-free editor for Markdown and plain text.<br>
 Write anywhere. Keep your work local. Make it yours.
 
-<a href="https://github.com/lgg/leaf/releases"><img src="https://img.shields.io/github/v/release/lgg/leaf?include_prereleases&amp;sort=semver&amp;style=flat&amp;label=version&amp;labelColor=42413e&amp;color=735a40" height="24" alt="Latest published version"></a>
-<br><br>
+<a href="https://github.com/lgg/leaf/releases"><img src="docs/assets/readme/version.svg" alt="v1.13.9" height="36"></a>
 <a href="https://lgg.github.io/leaf/editor.html"><img src="docs/assets/readme/web.svg" alt="Open in browser" height="36"></a>
 <br><br>
 <a href="https://github.com/lgg/leaf/releases"><img src="docs/assets/readme/windows.svg" alt="Download for Windows" height="36"></a>
