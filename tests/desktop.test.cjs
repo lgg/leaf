@@ -1028,3 +1028,10 @@ test('native recovery queue coalesces slow writes and retries a newer snapshot a
   assert.deepEqual(writes,['one','three','four','five']);
   pending.shift().resolve();await Promise.all([four,five]);
 });
+
+test('installer uses one compilation path and resolves the application version before compiling', () => {
+  const script=fs.readFileSync(path.join(root,'desktop','build-windows-installer.ps1'),'utf8');
+  assert.equal((script.match(/\$provider = New-Object Microsoft\.CSharp\.CSharpCodeProvider/g)||[]).length,1);
+  assert.match(script, /\$version -notmatch '\^\[0-9\]\+\\\.\[0-9\]\+\\\.\[0-9\]\+\$'/);
+  assert.ok(script.indexOf("Replace('__LEAF_VERSION__', $version)")<script.indexOf('CompileAssemblyFromSource'));
+});

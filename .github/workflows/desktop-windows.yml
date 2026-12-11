@@ -29,6 +29,15 @@ jobs:
           rustup default stable
           if ($LASTEXITCODE -ne 0) { throw 'Rust setup failed' }
 
+      - name: Parse PowerShell build and update scripts
+        run: |
+          foreach ($script in @('desktop/build-windows-installer.ps1', 'desktop/windows-update-agent.ps1')) {
+            $tokens = $null
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $script).ProviderPath, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count -gt 0) { throw "PowerShell syntax validation failed: $script" }
+          }
+
       - name: Run JavaScript regression tests and stage desktop
         run: |
           node --test --test-reporter=tap tests/leaf.test.cjs tests/desktop.test.cjs tests/distribution.test.cjs *> "$env:RUNNER_TEMP/leaf-node-tests.log"

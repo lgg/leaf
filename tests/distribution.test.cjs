@@ -20,6 +20,7 @@ test('packaging preserves product, version and native targets', () => {
 test('one entrypoint uses only standard hosted runners and read-only builds', () => {
   const release = workflow('desktop-release');
   assert.match(release, /needs: \[web, windows, linux, macos\]/);
+  assert.match(release, /cancel-in-progress: true/);
   assert.match(release, /refs\/heads\/main/);
   assert.match(release, /github.event_name != 'pull_request'/);
   for (const [file, runner] of [['desktop-windows','windows-2022'], ['desktop-linux','ubuntu-24.04'], ['desktop-macos','macos-15-intel'], ['web-pwa','ubuntu-24.04']]) {

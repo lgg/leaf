@@ -13,6 +13,7 @@ These rules apply to human and automated contributors throughout the repository.
 - Do not silently swallow errors that affect data, security or user actions. Surface actionable, non-sensitive failures; preserve recoverable state. Expected cleanup failures may be handled locally.
 - Production binaries must be built with the production configuration and verified as emitted. A privacy or integrity failure must block publication, not be patched away. Never bypass checks to release.
 - When a change crosses a security, recovery, update or platform boundary, test actual behavior under failure and concurrency. String-presence assertions are only supplementary wiring checks. Add a regression that fails before fixing a confirmed bug and passes afterward.
+- Validate the exact written source, not only the edit expression. Use literal replacement callbacks when replacement text contains dollar signs; parse every modified scripting language before expensive compilation. A new source commit supersedes an obsolete in-flight CI run.
 - Review affected comments and docs after changing behavior. Do not invent test results, runtime validation, or completion; explicitly report unverified platforms and residual limitations.
 
 ## Release definition of done
