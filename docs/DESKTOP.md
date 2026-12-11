@@ -1,6 +1,6 @@
 # Leaf desktop implementation and release gates
 
-**Fork version:** v1.13.5-lgg.1. All three native platforms use standard GitHub-hosted build runners. See [release matrix](RELEASE_MATRIX.md) for publication and manual acceptance policy.
+**Fork version:** v1.13.6-lgg.1. All three native platforms use standard GitHub-hosted build runners. See [release matrix](RELEASE_MATRIX.md) for publication and manual acceptance policy.
 
 ## Isolation and persistence
 

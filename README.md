@@ -14,7 +14,7 @@ Offline-capable in your browser, on mobile, and on Windows, Linux and macOS.
 [![macOS downloads](https://img.shields.io/badge/MACOS-454545?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/lgg/leaf/releases)
 [![Linux downloads](https://img.shields.io/badge/LINUX-454545?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/lgg/leaf/releases)
 
-![Fork version v1.13.5-lgg.1](https://img.shields.io/badge/version-v1.13.5--lgg.1-8b6e4e)
+![Fork version v1.13.6-lgg.1](https://img.shields.io/badge/version-v1.13.6--lgg.1-8b6e4e)
 ![Platform web, PWA, Windows, Linux and macOS](https://img.shields.io/badge/platform-web%20%2F%20PWA%20%2F%20Windows%20%2F%20Linux%20%2F%20macOS-555)
 ![Offline capable](https://img.shields.io/badge/offline-yes-3a6640)
 
@@ -37,7 +37,7 @@ Leaf is a focused, offline-capable Markdown and plain-text editor. It runs as a 
 | Linux x64 | Published prerelease | [GitHub Releases](https://github.com/lgg/leaf/releases) — DEB or AppImage |
 | macOS Intel / Apple Silicon | Automated prerelease target | [GitHub Releases](https://github.com/lgg/leaf/releases) — universal DMG or APP archive (when published) |
 
-The unified v1.13.5 release pipeline builds Windows, Linux and universal macOS on standard GitHub-hosted runners. All six packages must pass automated checks before an unsigned prerelease is published with SHA-256 checksums. [Manual GUI acceptance](https://github.com/lgg/leaf/issues/11) remains separate.
+The unified v1.13.6 release pipeline builds Windows, Linux and universal macOS on standard GitHub-hosted runners. All six packages must pass automated checks before an unsigned prerelease is published with SHA-256 checksums. [Manual GUI acceptance](https://github.com/lgg/leaf/issues/11) remains separate.
 
 - **Windows:** unzip the Portable ZIP and launch `leaf-desktop.exe`, or run the per-user Setup EXE. Microsoft Edge WebView2 Runtime is required.
 - **Linux:** install the DEB with `sudo apt install ./Leaf-linux-x64.deb` on a compatible Debian-based distribution, or use `chmod +x Leaf-linux-x64.AppImage` followed by `./Leaf-linux-x64.AppImage`. A compatible WebKitGTK runtime is required; AppImage launch may also require FUSE support.

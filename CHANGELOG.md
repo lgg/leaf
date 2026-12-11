@@ -1,6 +1,12 @@
 # Leaf — fork changelog
 
-## Unreleased
+## v1.13.6-lgg.1 — 2026-12-11 (Recovery and reliability hardening)
+
+- Harden native and browser recovery, including transactional IndexedDB persistence, independent conflict journals and legacy migration.
+- Preserve displaced file revisions, bound document and archive operations, and coalesce obsolete save and background processing requests.
+- Improve Markdown preview and document statistics, and refresh clean reopened files without discarding unsaved edits.
+- Harden Windows setup and update handoffs, version and package validation, rollback, and durable recovery before exit.
+- Extend regression coverage; native and real-device acceptance remain separate from source review.
 
 - Add an opt-in internal EN/RU physical keyboard layout, configurable by recording a shortcut, with a hideable floating language switcher and independent vertical/horizontal placement. Preserve normal system input when disabled and use Leaf's existing document history for remapped text.
 
