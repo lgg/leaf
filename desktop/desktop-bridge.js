@@ -692,7 +692,7 @@
     }
   });
   if (installButton) installButton.addEventListener('click', async () => {
-    if (!downloadedUpdate || closing || restoring || nativeOpenPending) return;
+    if (!downloadedUpdate || checking || downloading || closing || restoring || nativeOpenPending) return;
     const mode = downloadedUpdate.mode;
     if (!confirm((mode === 'portable'
         ? 'Close Leaf, replace the portable EXE with the verified update and restart it?'
