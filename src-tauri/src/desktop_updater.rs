@@ -55,7 +55,8 @@ fn checked_tag(tag: &str) -> bool {
         return false;
     }
     let (fork, candidate) = match rc.split_once("-windows-rc.") {
-        Some(pair) => pair,
+        Some((fork, candidate)) if !candidate.is_empty() => (fork, candidate),
+        Some(_) => return false,
         None => (rc,""),
     };
     !fork.is_empty() && fork.bytes().all(|c| c.is_ascii_digit()) &&
@@ -231,7 +232,7 @@ mod tests {
     fn updater_rejects_untrusted_versions() {
         assert!(checked_tag("v1.10.3-lgg.1-windows-rc.1"));
         assert!(checked_tag("v2.0.0-lgg.4"));
-        for bad in ["http://github.com/","v2.0.0-lgg.1/evil","1.10.3","v1.0-lgg.1","v1.2.3-lgg.1-windows-rc.bad"] {
+        for bad in ["http://github.com/","v2.0.0-lgg.1/evil","1.10.3","v1.0-lgg.1","v1.2.3-lgg.1-windows-rc.bad","v1.2.3-lgg.1-windows-rc."] {
             assert!(!checked_tag(bad),"{bad}");
         }
     }
