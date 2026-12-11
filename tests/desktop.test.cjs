@@ -117,6 +117,12 @@ test('desktop stage creates offline assets without adding web-only service worke
   const icon = fs.readFileSync(path.join(root, 'src-tauri', 'icons', 'icon.ico'));
   assert.equal(icon.readUInt16LE(2), 1);
   assert.equal(icon.readUInt32LE(18), 22);
+  const png = fs.readFileSync(path.join(root, 'src-tauri', 'icons', 'icon.png'));
+  assert.deepEqual(png, fs.readFileSync(path.join(root, 'leaf-icon-192.png')));
+  assert.deepEqual(png.subarray(0, 8), Buffer.from([137,80,78,71,13,10,26,10]));
+  assert.equal(png.readUInt32BE(16), 192);
+  assert.equal(png.readUInt32BE(20), 192);
+  assert.deepEqual(icon.subarray(22), png, 'native PNG and ICO must use the same source');
 });
 
 test('native drop reading requires a prior OS drag/drop authorization', () => {

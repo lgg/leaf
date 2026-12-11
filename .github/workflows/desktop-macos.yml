@@ -30,13 +30,6 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           npm install --global @tauri-apps/cli@2
 
-      - name: Validate editor and Rust source
-        run: |
-          set -euo pipefail
-          node --test tests/leaf.test.cjs tests/desktop.test.cjs tests/distribution.test.cjs
-          node desktop/stage.cjs
-          cargo test --manifest-path src-tauri/Cargo.toml
-
       - name: Generate native macOS icon with built-in Apple tools
         run: |
           set -euo pipefail
@@ -49,7 +42,18 @@ jobs:
           done
           cp "$src" src-tauri/icons/Leaf.iconset/icon_512x512.png
           cp "$src" src-tauri/icons/Leaf.iconset/icon_256x256@2x.png
+          sips -z 1024 1024 "$src" --out src-tauri/icons/Leaf.iconset/icon_512x512@2x.png >/dev/null
           iconutil -c icns src-tauri/icons/Leaf.iconset -o src-tauri/icons/icon.icns
+          test -s src-tauri/icons/icon.icns
+
+      - name: Validate editor and Rust source
+        run: |
+          set -euo pipefail
+          node --test tests/leaf.test.cjs tests/desktop.test.cjs tests/distribution.test.cjs
+          node desktop/stage.cjs
+          test -s src-tauri/icons/icon.png
+          test -s src-tauri/icons/icon.icns
+          cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build universal Apple Silicon and Intel app and DMG
         run: |

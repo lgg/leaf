@@ -51,6 +51,10 @@ test('Linux and macOS are native, test packages and verify manifests', () => {
   assert.match(linux, /dpkg-deb --info/);
   assert.match(linux, /sha256sum -c SHA256SUMS\.linux\.txt/);
   assert.match(mac, /rustup target add aarch64-apple-darwin x86_64-apple-darwin/);
+  const nativeTest = mac.indexOf('cargo test --manifest-path');
+  for (const step of ['iconutil -c icns', 'node desktop/stage.cjs', 'test -s src-tauri/icons/icon.png', 'test -s src-tauri/icons/icon.icns']) {
+    assert.ok(mac.indexOf(step) >= 0 && mac.indexOf(step) < nativeTest, step + ' must precede Rust tests');
+  }
   assert.match(mac, /lipo "\$appbin" -verify_arch arm64 x86_64/);
   assert.match(mac, /codesign --verify --deep --strict/);
   assert.match(mac, /hdiutil verify/);

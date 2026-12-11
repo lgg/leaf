@@ -92,10 +92,12 @@ for (const name of ['desktop-titlebar.css', 'desktop-titlebar.js', 'desktop-upda
 for (const name of ['leaf-icon-192.png', 'leaf-icon-512.png']) {
   fs.copyFileSync(path.join(root, name), path.join(out, name));
 }
-// Windows ICO container with a PNG image; produced only for desktop builds.
+// Generate the native context PNG and Windows ICO from the canonical app icon.
+// Tauri's macOS debug/test context loads icons/icon.png even before bundling.
 const iconDir = path.join(root, 'src-tauri', 'icons');
 fs.mkdirSync(iconDir, {recursive: true});
 const png = fs.readFileSync(path.join(root, 'leaf-icon-192.png'));
+fs.writeFileSync(path.join(iconDir, 'icon.png'), png);
 const header = Buffer.alloc(22);
 header.writeUInt16LE(1, 2);
 header.writeUInt16LE(1, 4);
