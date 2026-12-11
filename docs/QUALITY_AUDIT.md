@@ -32,3 +32,5 @@ Third-pass spot checks combined large-document cursor/word/line analysis into on
 Fourth-pass hardening: IndexedDB application exceptions explicitly abort the transaction, malformed primary records cannot be replaced by ordinary saves, new tab admission matches persistence limits, oversized browser files are rejected before reading, native saving keeps the already-authorized canonical destination, and update hashing rejects nonregular file handles. Added deterministic regressions; native CI remains deferred.
 
 Fifth-pass corrections: browser save checks every on-disk read against the 32 MB limit, a failed older recovery transaction does not abandon a newer accepted snapshot, damaged primary storage permits independent journal writes, and stalled database opening releases the UI after a bounded wait. Native legacy deduplication no longer uses delimiter-concatenated content; native drop stops at tab capacity. Native/browser integration remains unverified.
+
+Recovery validation also rejects sparse tab arrays and refuses to replace a primary with damaged revision metadata, even if its document bodies appear valid.

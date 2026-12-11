@@ -5043,7 +5043,7 @@ function createWorkspaceStore(db) {
       const req=store.get('primary');
       onSuccess(req,()=>{
         const primary=req.result;
-        if((primary?.revision??null)!==expected||primary&&!validWorkspace(primary.workspace)){
+        if((primary?.revision??null)!==expected||primary&&(!validWorkspace(primary.workspace)||!validRecoveryRevision(primary.revision))){
           const journal=store.get(writerKey);
           onSuccess(journal,()=>{
             if(!sameWorkspace(journal.result?.workspace,workspace))store.put(record(writerKey,workspace,revision,savedAt));
@@ -5092,7 +5092,7 @@ function createWorkspaceStore(db) {
       if(!validWorkspace(live)){abort(new Error('Invalid live workspace'));return;}
       const chosen=store.get(selected.key);
       onSuccess(chosen,()=>{
-        if(!chosen.result||chosen.result.revision!==selected.revision||!validWorkspace(chosen.result.workspace)){abort();return;}
+        if(!chosen.result||!validRecoveryRevision(selected.revision)||chosen.result.revision!==selected.revision||!validWorkspace(chosen.result.workspace)){abort();return;}
         const primary=store.get('primary');
         onSuccess(primary,()=>{
           const previous=primary.result;
@@ -5267,14 +5267,20 @@ function restoreWorkspace(backupRaw = null) {
   }
 }
 
+function validRecoveryRevision(value){
+  return typeof value==='string'&&value.length>0&&value.length<=256;
+}
 function validWorkspace(data){
   if(!data||!Array.isArray(data.tabs)||!data.tabs.length||data.tabs.length>1000)return false;
   const seen=new Set();
-  return data.tabs.every(tab=>{
+  // Array.every skips holes. Recovery must validate every actual slot before
+  // any mutation of the current editor state.
+  for(const tab of data.tabs){
     if(!tab||!Number.isSafeInteger(tab.id)||tab.id<1||tab.id>=Number.MAX_SAFE_INTEGER-1||
        typeof tab.name!=='string'||typeof tab.content!=='string'||seen.has(tab.id))return false;
-    seen.add(tab.id);return true;
-  });
+    seen.add(tab.id);
+  }
+  return true;
 }
 
 // Read legacy localStorage only for native migration; browser writes use IndexedDB.
@@ -5353,7 +5359,7 @@ async function latestValidWorkspaceBackup(store){
   const backups=await store.list();
   for(const backup of backups){
     const record=await store.get(backup.key);
-    if(record&&validWorkspace(record.workspace))return record;
+    if(record&&validRecoveryRevision(record.revision)&&validWorkspace(record.workspace))return record;
   }
   return null;
 }
@@ -5372,7 +5378,11 @@ async function initializeBrowserWorkspace(){
       if(!validWorkspace(primary.workspace)||!restoreWorkspace(primary.workspace)){
         browserWorkspaceRevision=null;
         workspaceNotice('Primary recovery data is damaged and preserved. New drafts are stored separately. Restore a backup from Settings or export your drafts.');
-      }else browserWorkspaceRevision=primary.revision;
+      }else if(validRecoveryRevision(primary.revision))browserWorkspaceRevision=primary.revision;
+      else{
+        browserWorkspaceRevision=null;
+        workspaceNotice('Recovery revision metadata is damaged. Original data is preserved; new edits are stored separately.');
+      }
     }else{
       const record=await latestValidWorkspaceBackup(store);
       if(record&&!restoreWorkspace(record.workspace))browserWorkspaceWriteBlocked=true;

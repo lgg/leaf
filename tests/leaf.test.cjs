@@ -101,7 +101,7 @@ test('ZIP export keeps Unicode text and avoids duplicate Markdown filenames', as
 
 function workspaceStoreForTest(){
   const source=between('function createWorkspaceStore(db)', 'function openBrowserWorkspaceDatabase()');
-  const validate=between('function validWorkspace(data)', '// Read legacy localStorage');
+  const validate=between('function validRecoveryRevision(value)', '// Read legacy localStorage');
   const create=new Function(source+validate+';return createWorkspaceStore;')();
   const data=new Map();
   let queue=Promise.resolve(),failNext=false,failPutKey=null;
@@ -2169,4 +2169,16 @@ test('browser save rejects an externally grown file before allocating its bytes 
   const tab={id:1,content:'draft',dirty:true,handle};
   const save=new Function('tab','handle','notices','Blob',"const tabs=[tab],window={navigator:{locks:{request:async(name,options,fn)=>fn({})}}},document={getElementById:()=>({value:'note.md'})};let activeTabId=1,fileHandle=handle,webSaveInProgress=false,webOpenInProgress=false;const editor={value:'draft'};function getActiveTab(){return tab}function workspaceNotice(s){notices.push(s)}function webSaveTargetAvailable(){return true}function finishDocumentSave(){throw Error('must not save')}"+code+";return saveFile;")(tab,handle,notices,Blob);
   assert.equal(await save(),false);assert.equal(reads,0);assert.equal(writes,0);assert.equal(tab.dirty,true);assert.ok(notices.length);
+});
+
+test('valid-looking workspace with absent revision remains protected and sparse workspaces are rejected',async()=>{
+  const {store,data}=workspaceStoreForTest();
+  data.set('primary',{key:'primary',workspace:recoveryDraft('older')});
+  const result=await store.save(null,'writer:a',recoveryDraft('new'),'new','2026-12-11T00:00:00Z');
+  assert.equal(result.conflict,true);
+  assert.equal(data.get('primary').workspace.tabs[0].content,'older');
+  assert.equal(data.get('writer:a').workspace.tabs[0].content,'new');
+  const sparse=recoveryDraft('draft');sparse.tabs.length=2;
+  await assert.rejects(store.save(null,'writer:b',sparse,'sparse','2026-12-11T00:01:00Z'),/Invalid workspace snapshot/);
+  assert.equal(data.has('writer:b'),false);
 });
