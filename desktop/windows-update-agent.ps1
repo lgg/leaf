@@ -19,7 +19,7 @@ $maxAssetSize = 104857600 # 100 MB
 $maxApiSize = 2097152
 function Fail([string]$message) { throw $message }
 function GetVersion([string]$value) {
-  if ($value -notmatch '^v([0-9]+)\.([0-9]+)\.([0-9]+)-lgg\.([0-9]+)(?:-windows-rc\.([0-9]+))?$') { return $null }
+  if ($value -cnotmatch '\Av([0-9]+)\.([0-9]+)\.([0-9]+)-lgg\.([0-9]+)(?:-windows-rc\.([0-9]+))?\z') { return $null }
   $parts = @()
   for ($i=1; $i -le 4; $i++) {
     $number = 0L
@@ -214,6 +214,8 @@ if ($Mode -eq 'SelfTest') {
     $maxAssetSize = 2
     if (TestCachedAsset $hashFile $knownHash 3) { Fail 'Oversized cached asset accepted.' }
   } finally { Remove-Item -LiteralPath $hashFile -Force -ErrorAction SilentlyContinue }
+  if ($null -ne (GetVersion "v1.0.0-lgg.1`n")) { Fail 'Release version with trailing newline accepted.' }
+  if ($null -ne (GetVersion 'V1.0.0-LGG.1')) { Fail 'Incorrectly cased release version accepted.' }
   Write-Output 'Updater self-tests passed.'
   exit 0
 }
