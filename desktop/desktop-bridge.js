@@ -437,7 +437,14 @@
           tab.nativeEol = 'lf';
           if (!tab.readonly) tab.dirty = true;
         }
-        const signatures = new Set(tabs.map(tab => [tab.name, tab.content].join('\u0000')));
+        const signatures=new Map();
+        const rememberSignature=(name,content)=>{
+          let bodies=signatures.get(name);
+          if(!bodies){bodies=new Set();signatures.set(name,bodies);}
+          if(bodies.has(content))return false;
+          bodies.add(content);return true;
+        };
+        for(const tab of tabs)rememberSignature(tab.name,tab.content);
         let importedBackups = 0;
         for (const backup of backupCopies) {
           try {
@@ -446,9 +453,7 @@
               if (!oldTab || oldTab.readonly || typeof oldTab.content !== 'string') continue;
               if(tabs.length>=60){deferredDrafts++;continue;}
               const name = typeof oldTab.name === 'string' ? oldTab.name : 'recovery.md';
-              const signature = [name, oldTab.content].join('\u0000');
-              if (signatures.has(signature)) continue;
-              signatures.add(signature);
+              if(!rememberSignature(name,oldTab.content))continue;
               tabs.push({
                 id: nextTabId++, name, label: (oldTab.label || name) + ' · recovery',
                 browserTitle: '', content: oldTab.content, handle: null, dirty: true,
@@ -774,7 +779,7 @@
           if (!/\.(md|txt)$/i.test(path)) continue;
           try {
             const doc = await invoke('desktop_open_path', {path});
-            if(!closing)showDocument(doc);
+            if(!closing&&showDocument(doc)===false)break;
           } catch (error) {
             alert('Could not open dropped file: ' + safeError(error));
           }

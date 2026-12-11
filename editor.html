@@ -2726,8 +2726,18 @@ async function saveFile() {
   }
   const diskText=originatingTab.webEol==='crlf'?contents.replace(/\n/g,'\r\n'):
     originatingTab.webEol==='cr'?contents.replace(/\n/g,'\r'):contents;
+  if(diskText.length>32*1024*1024){workspaceNotice('Document exceeds the 32 MB safety limit.');return false;}
   const blob = new Blob([diskText], {type:'text/plain;charset=utf-8'});
   const previousHandle = fileHandle;
+  const maxBytes=32*1024*1024;
+  if(blob.size>maxBytes){workspaceNotice('Document exceeds the 32 MB safety limit.');return false;}
+  async function readBytes(handle){
+    const file=await handle.getFile();
+    if(file.size>maxBytes)throw new Error('Document exceeds the 32 MB safety limit.');
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    if(bytes.byteLength>maxBytes)throw new Error('Document exceeds the 32 MB safety limit.');
+    return bytes;
+  }
 
   // The per-page flag is not sufficient: two Leaf windows can stage writes
   // to the same file and both pass the revision check before either closes.
@@ -2757,7 +2767,7 @@ async function saveFile() {
     try {
       // Compare exact bytes, not normalized textarea text. A changed disk file
       // must never be overwritten by a stale tab. Keep the handle on failure.
-      const current=new Uint8Array(await (await previousHandle.getFile()).arrayBuffer());
+      const current=await readBytes(previousHandle);
       const expected=originatingTab.webDiskBytes;
       if(!expected||current.length!==expected.length||current.some((byte,i)=>byte!==expected[i])){
         workspaceNotice('The original file changed or cannot be verified. Your draft is intact; export a separate copy.');
@@ -2770,7 +2780,7 @@ async function saveFile() {
       writable = await previousHandle.createWritable({mode:'exclusive'});
       await writable.write(blob);
       // Writes are staged until close; check while the original is intact.
-      const latest=new Uint8Array(await (await previousHandle.getFile()).arrayBuffer());
+      const latest=await readBytes(previousHandle);
       if(latest.length!==expected.length||latest.some((byte,i)=>byte!==expected[i])){
         await writable.abort();
         workspaceNotice('The original file changed during saving. Your draft is intact; export a separate copy.');
@@ -2778,7 +2788,7 @@ async function saveFile() {
       }
       await writable.close();
       const written=new Uint8Array(await blob.arrayBuffer());
-      const verified=new Uint8Array(await (await previousHandle.getFile()).arrayBuffer());
+      const verified=await readBytes(previousHandle);
       if(verified.length!==written.length||verified.some((byte,i)=>byte!==written[i])){
         workspaceNotice('File changed after saving. Your draft is retained; verify the destination.');
         return false;
@@ -2803,11 +2813,11 @@ async function saveFile() {
       });
       return await withWriteLock(async()=>{
       if(!await webSaveTargetAvailable(handle,originatingTab))return false;
-      const expected=new Uint8Array(await (await handle.getFile()).arrayBuffer());
+      const expected=await readBytes(handle);
       try{
       writable = await handle.createWritable({mode:'exclusive'});
       await writable.write(blob);
-      const latest=new Uint8Array(await (await handle.getFile()).arrayBuffer());
+      const latest=await readBytes(handle);
       if(latest.length!==expected.length||latest.some((byte,i)=>byte!==expected[i])){
         await writable.abort();
         workspaceNotice('The selected file changed during saving. Your draft is intact; choose another destination.');
@@ -2815,7 +2825,7 @@ async function saveFile() {
       }
       await writable.close();
       const written=new Uint8Array(await blob.arrayBuffer());
-      const verified=new Uint8Array(await (await handle.getFile()).arrayBuffer());
+      const verified=await readBytes(handle);
       if(verified.length!==written.length||verified.some((byte,i)=>byte!==written[i])){
         workspaceNotice('File changed after saving. Your draft is retained; verify the destination.');
         return false;
@@ -2894,6 +2904,7 @@ async function openFileWithHandle() {
       const file=await handle.getFile();
       if(file.size>32*1024*1024){workspaceNotice('Document exceeds the 32 MB safety limit.');return true;}
       const bytes=new Uint8Array(await file.arrayBuffer());
+      if(bytes.byteLength>32*1024*1024){workspaceNotice('Document exceeds the 32 MB safety limit.');return true;}
       const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
       if(webSaveInProgress){workspaceNotice('A document is being saved. Retry opening after it finishes.');return true;}
       const existing=await findWebHandleOwner(handle,null);
@@ -3100,6 +3111,7 @@ document.getElementById('file-open').addEventListener('change', async e => {
   try {
     if(file.size>32*1024*1024){workspaceNotice('Document exceeds the 32 MB safety limit.');return;}
     const bytes=await file.arrayBuffer();
+    if(bytes.byteLength>32*1024*1024){workspaceNotice('Document exceeds the 32 MB safety limit.');return;}
     const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
     showWebDocument(file.name,text,null);
   }catch(_){
@@ -5113,13 +5125,16 @@ function openBrowserWorkspaceDatabase(){
     if(typeof indexedDB==='undefined'){reject(new Error('IndexedDB unavailable'));return;}
     let abandoned=false;
     const request=indexedDB.open('leaf-workspace-v2',1);
+    const fail=error=>{abandoned=true;clearTimeout(timer);reject(error);};
+    const timer=setTimeout(()=>fail(new Error('Recovery database open timed out')),10000);
     request.onupgradeneeded=()=>{
       const store=request.result.createObjectStore('workspaces',{keyPath:'key'});
       store.createIndex('savedAt','savedAt');
     };
-    request.onerror=()=>reject(request.error||new Error('Cannot open recovery database'));
-    request.onblocked=()=>{abandoned=true;reject(new Error('Recovery database is blocked by another window'));};
+    request.onerror=()=>fail(request.error||new Error('Cannot open recovery database'));
+    request.onblocked=()=>fail(new Error('Recovery database is blocked by another window'));
     request.onsuccess=()=>{
+      clearTimeout(timer);
       const db=request.result;
       if(abandoned){db.close();return;}
       db.onversionchange=()=>{db.close();workspaceNotice('Recovery database changed. Reload this window before continuing.');};
@@ -5175,10 +5190,17 @@ function persistWorkspace() {
       try{
         while(latestBrowserSnapshot){
           const snapshot=latestBrowserSnapshot;latestBrowserSnapshot=null;
-          const result=await browserWorkspaceStore.save(browserWorkspaceRevision,workspaceConflictKey,snapshot,nextWorkspaceRevision(),new Date().toISOString());
-          browserWorkspaceRevision=result.revision;
-          if(result.conflict)workspaceNotice('Another Leaf window changed the workspace. Your edits are stored in a separate recovery copy.');
-          storageWarningShown=false;
+          try{
+            const result=await browserWorkspaceStore.save(browserWorkspaceRevision,workspaceConflictKey,snapshot,nextWorkspaceRevision(),new Date().toISOString());
+            browserWorkspaceRevision=result.revision;
+            if(result.conflict){
+              workspaceNotice('Another Leaf window changed the workspace. Your edits are stored in a separate recovery copy.');
+              if(typeof refreshRecoveryControl==='function')refreshRecoveryControl();
+            }
+            storageWarningShown=false;
+          }catch(error){
+            if(!latestBrowserSnapshot)throw error;
+          }
         }
       }catch(error){
         success=false;
@@ -5348,8 +5370,8 @@ async function initializeBrowserWorkspace(){
     browserWorkspaceStore=store;
     if(primary){
       if(!validWorkspace(primary.workspace)||!restoreWorkspace(primary.workspace)){
-        browserWorkspaceWriteBlocked=true;
-        workspaceNotice('Primary recovery data is damaged. It is preserved. Restore a separate backup from Settings or export new drafts.');
+        browserWorkspaceRevision=null;
+        workspaceNotice('Primary recovery data is damaged and preserved. New drafts are stored separately. Restore a backup from Settings or export your drafts.');
       }else browserWorkspaceRevision=primary.revision;
     }else{
       const record=await latestValidWorkspaceBackup(store);

@@ -2147,3 +2147,26 @@ test('tab admission refuses new editable native documents at capacity without bl
   assert.equal(canAdd(),false);assert.equal(canAdd(true),true);assert.equal(notices.length,1);
   tabs.pop();assert.equal(canAdd(),true);
 });
+
+test('browser recovery drains a newer accepted snapshot after an older write fails',async()=>{
+  const code=between('function persistWorkspace() {','function scheduleWorkspaceSave()');
+  let body='old',rejectFirst;const writes=[],notices=[];
+  const store={save:async(_expected,_key,snapshot)=>{
+    writes.push(snapshot);
+    if(writes.length===1)return await new Promise((_,reject)=>{rejectFirst=reject});
+    return {revision:'new',conflict:false};
+  }};
+  const persist=new Function('store','snapshot','notice', "let workspaceSaveTimer=null,workspaceFirstEditAt=0,browserWorkspaceRestoring=false,browserRecoveryBusy=false,browserWorkspaceWriteBlocked=false,browserWorkspaceStore=store,browserWorkspaceRevision=null,workspaceConflictKey='writer:a',latestBrowserSnapshot=null,workspaceSaveInFlight=null,storageWarningShown=false;function workspaceSnapshot(){return snapshot()}function nextWorkspaceRevision(){return 'rev'}function workspaceNotice(s){notice(s)}"+code+";return persistWorkspace;")(store,()=>body,s=>notices.push(s));
+  const first=persist();await Promise.resolve();
+  body='new';const next=persist();assert.equal(first,next);
+  rejectFirst(Error('temporary write failure'));
+  assert.equal(await next,true);assert.deepEqual(writes,['old','new']);assert.deepEqual(notices,[]);
+});
+test('browser save rejects an externally grown file before allocating its bytes or opening a writable stream',async()=>{
+  const code=between('async function saveFile()', '// When opening a file');
+  const notices=[];let reads=0,writes=0;
+  const handle={getFile:async()=>({size:32*1024*1024+1,arrayBuffer:async()=>{reads++;throw Error('must not read')}}),createWritable:async()=>{writes++;throw Error('must not write')}};
+  const tab={id:1,content:'draft',dirty:true,handle};
+  const save=new Function('tab','handle','notices','Blob',"const tabs=[tab],window={navigator:{locks:{request:async(name,options,fn)=>fn({})}}},document={getElementById:()=>({value:'note.md'})};let activeTabId=1,fileHandle=handle,webSaveInProgress=false,webOpenInProgress=false;const editor={value:'draft'};function getActiveTab(){return tab}function workspaceNotice(s){notices.push(s)}function webSaveTargetAvailable(){return true}function finishDocumentSave(){throw Error('must not save')}"+code+";return saveFile;")(tab,handle,notices,Blob);
+  assert.equal(await save(),false);assert.equal(reads,0);assert.equal(writes,0);assert.equal(tab.dirty,true);assert.ok(notices.length);
+});
