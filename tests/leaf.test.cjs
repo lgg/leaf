@@ -2100,3 +2100,22 @@ test('damaged primary is preserved as evidence when an independent valid backup 
   assert.equal(data.get('evidence:repaired:primary').workspace.tabs,'invalid');
   assert.ok(!(await store.list()).some(row=>row.key.startsWith('evidence:')));
 });
+
+test('sparse document checkpoints match reference cursor positions and count without newline-sized arrays',()=>{
+  const source=between('function analyzeLargeDocument(', 'function queueLargeStats(');
+  const api=new Function(source+';return {analyzeLargeDocument,cursorFromCheckpoint};')();
+  const text='a\nb c\n'.repeat(25000);
+  const data=api.analyzeLargeDocument(text);
+  assert.equal(data.words,75000);assert.equal(data.lines,50001);
+  assert.ok(data.checkpoints.length<100);
+  for(const end of [0,1,2,16383,16384,65536,text.length]){
+    const prefix=text.slice(0,end),lines=prefix.split('\n');
+    assert.deepEqual(api.cursorFromCheckpoint(text,end,data.checkpoints),{line:lines.length,column:lines.at(-1).length+1});
+  }
+});
+test('underscore emphasis preserves internal word underscores without consuming an invalid closing marker',()=>{
+  const {parseMarkdown}=markdownSafetyMethods();
+  assert.equal(parseMarkdown('foo_bar_baz'),'<p>foo_bar_baz</p>');
+  assert.equal(parseMarkdown('_foo_bar_'),'<p><em>foo_bar</em></p>');
+  assert.equal(parseMarkdown('__foo_bar__'),'<p><strong>foo_bar</strong></p>');
+});

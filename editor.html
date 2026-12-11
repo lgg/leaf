@@ -2098,7 +2098,7 @@ function markdownTarget(value, image) {
 }
 function markdownInline(source, depth=0, allowLinks=true) {
   if(depth>=8)return markdownEscape(source);
-  const token=/\\(?<escaped>[\\\x60*_{}\[\]()#+.!~>-])|(?<ticks>\x60+)(?<code>[\s\S]*?)\k<ticks>|(?<image>!?)\[(?<label>[^\]\n]*)\]\((?<target>(?:[^()]|\((?:[^()]|\([^()]*\))*\))*?)\)|(?<marker>\*\*\*|\*\*|~~|\*|(?<![\p{L}\p{N}_])__|(?<![\p{L}\p{N}_])_)(?<formatted>[^\n]+?)\k<marker>/gu;
+  const token=/\\(?<escaped>[\\\x60*_{}\[\]()#+.!~>-])|(?<ticks>\x60+)(?<code>[\s\S]*?)\k<ticks>|(?<image>!?)\[(?<label>[^\]\n]*)\]\((?<target>(?:[^()]|\((?:[^()]|\([^()]*\))*\))*?)\)|(?<marker>\*\*\*|\*\*|~~|\*)(?<formatted>[^\n]+?)\k<marker>|(?<![\p{L}\p{N}_])(?<underscore>__|_)(?<underformatted>[^\n]+?)\k<underscore>(?![\p{L}\p{N}_])/gu;
   let output='', cursor=0;
   for(const match of source.matchAll(token)){
     output+=markdownEscape(source.slice(cursor,match.index));
@@ -2116,11 +2116,11 @@ function markdownInline(source, depth=0, allowLinks=true) {
       else output+='<a href="'+markdownTarget(destination,false)+'"'+title+' target="_blank" rel="noopener noreferrer">'+markdownInline(g.label,depth+1,false)+'</a>';
       continue;
     }
-    if(g.marker.includes('_')&&/[\p{L}\p{N}_]/u.test(source[cursor]||'')){output+=markdownEscape(match[0]);continue;}
-    const tags=g.marker==='***'?['<strong><em>','</em></strong>']:
-      g.marker==='**'||g.marker==='__'?['<strong>','</strong>']:
-      g.marker==='~~'?['<del>','</del>']:['<em>','</em>'];
-    output+=tags[0]+markdownInline(g.formatted,depth+1,allowLinks)+tags[1];
+    const marker=g.marker??g.underscore;
+    const tags=marker==='***'?['<strong><em>','</em></strong>']:
+      marker==='**'||marker==='__'?['<strong>','</strong>']:
+      marker==='~~'?['<del>','</del>']:['<em>','</em>'];
+    output+=tags[0]+markdownInline(g.formatted??g.underformatted,depth+1,allowLinks)+tags[1];
   }
   return output+markdownEscape(source.slice(cursor));
 }
@@ -2251,7 +2251,7 @@ function createLatestTextJob(work,deliver,failed){
 }
 function previewWorkerSource(){
   return [markdownAttr,markdownEscape,markdownTarget,markdownInline,parseMarkdown].map(fn=>fn.toString()).join('\n')+
-    '\nself.onmessage=e=>{try{const result=parseMarkdown(e.data);if(result.length>4*1024*1024)throw Error("Preview output exceeds its display limit.");self.postMessage({result});}catch(error){self.postMessage({error:String(error.message||error)});}};';
+    '\nself.onmessage=e=>{try{const result=parseMarkdown(e.data);if(result.length>4*1024*1024)throw Error("Preview output exceeds its display limit.");let nodes=0;for(let i=result.indexOf("<");i>=0;i=result.indexOf("<",i+1)){if(++nodes>30000)throw Error("Preview contains too many elements to display safely.");}self.postMessage({result});}catch(error){self.postMessage({error:String(error.message||error)});}};';
 }
 function queueLargePreview(value,tab){
   if(!queueLargePreview.submit){
@@ -2511,21 +2511,52 @@ function updateStats() {
   }
   applyDocumentStats(text,countDocumentStats(text));
 }
+// Word count, line count and cursor checkpoints share a single pass in the
+// worker. Fixed-size checkpoints avoid an array proportional to newline count.
+function analyzeLargeDocument(text){
+  const step=16384,checkpoints=new Uint32Array((Math.floor(text.length/step)+1)*2);
+  let words=0,lines=1,inWord=false,lastBreak=0;
+  const whitespace=/\s/;
+  for(let i=0;i<=text.length;i++){
+    if(i%step===0){const index=(i/step)*2;checkpoints[index]=lines;checkpoints[index+1]=lastBreak;}
+    if(i===text.length)break;
+    const c=text[i];
+    if(c==='\n'){lines++;lastBreak=i+1;}
+    const space=whitespace.test(c);if(!space&&!inWord)words++;inWord=!space;
+  }
+  return {words,lines,checkpoints};
+}
+function cursorFromCheckpoint(text,end,checkpoints){
+  const step=16384,chunk=Math.floor(end/step),start=chunk*step;
+  let line=checkpoints[chunk*2],lastBreak=checkpoints[chunk*2+1];
+  for(let i=start;i<end;i++)if(text[i]==='\n'){line++;lastBreak=i+1;}
+  return {line,column:end-lastBreak+1};
+}
 function queueLargeStats(text,tab){
+  if(queueLargeStats.failedValue===text)return;
   if(!queueLargeStats.submit){
-    const source=countDocumentStats.toString()+'\nself.onmessage=e=>{try{self.postMessage({result:countDocumentStats(e.data)});}catch(error){self.postMessage({error:String(error.message||error)});}};';
+    const source=analyzeLargeDocument.toString()+'\nself.onmessage=e=>{try{const result=analyzeLargeDocument(e.data);self.postMessage({result},[result.checkpoints.buffer]);}catch(error){self.postMessage({error:String(error.message||error)});}};';
     queueLargeStats.submit=createLatestTextJob(job=>runBackgroundTextJob(source,job.value,8000),(job,counts)=>{
       if(getActiveTab()!==job.tab||editor.value!==job.value)return;
-      countDocumentStats.lastText=job.value;countDocumentStats.lastResult=counts;
-      applyDocumentStats(job.value,counts);
+      countDocumentStats.lastText=job.value;countDocumentStats.lastResult={words:counts.words,lines:counts.lines};
+      updateCursor.text=job.value;updateCursor.checkpoints=counts.checkpoints;updateCursor.offsets=null;
+      applyDocumentStats(job.value,countDocumentStats.lastResult);
+      updateCursor();
       if(editor.selectionStart!==editor.selectionEnd)updateSelection();
-    },(job,error)=>{
+    },job=>{
       if(getActiveTab()!==job.tab||editor.value!==job.value)return;
+      queueLargeStats.failedValue=job.value;
       document.getElementById('word-count').textContent='Word count unavailable';
       document.getElementById('line-count').textContent='Line count unavailable';
     });
   }
-  queueLargeStats.submit({value:text,tab,kind:'stats'});
+  const now=Date.now();
+  if(!queueLargeStats.firstAt)queueLargeStats.firstAt=now;
+  clearTimeout(queueLargeStats.timer);
+  queueLargeStats.timer=setTimeout(()=>{
+    queueLargeStats.firstAt=0;queueLargeStats.timer=null;
+    if(getActiveTab()===tab&&editor.value===text)queueLargeStats.submit({value:text,tab,kind:'stats'});
+  },Math.max(0,Math.min(100,350-(now-queueLargeStats.firstAt))));
 }
 function applyDocumentStats(text,counts){
   const words=counts.words;
@@ -2589,36 +2620,25 @@ function queueSelectionStats(text,tab,start,end){
 }
 function updateCursor() {
   const value=editor.value,end=editor.selectionStart;
-  // Retain newline offsets for the current text rather than split a prefix
-  // on every cursor movement. Large-document indexing is performed off-thread.
   if(updateCursor.text!==value){
-    updateCursor.text=value;updateCursor.offsets=null;
-    if(value.length>65536){
-      queueCursorIndex(value,getActiveTab());
-    }else updateCursor.offsets=newlineOffsets(value);
+    updateCursor.text=value;updateCursor.offsets=null;updateCursor.checkpoints=null;
+    if(value.length<=65536)updateCursor.offsets=newlineOffsets(value);
   }
-  if(!updateCursor.offsets){
-    document.getElementById('cursor-pos').textContent='pos '+(end+1);return;
+  const label=document.getElementById('cursor-pos');
+  if(value.length>65536){
+    if(!updateCursor.checkpoints){queueLargeStats(value,getActiveTab());label.textContent='pos '+(end+1);return;}
+    const {line,column}=cursorFromCheckpoint(value,end,updateCursor.checkpoints);
+    label.textContent='ln '+line+', col '+column;return;
   }
   const offsets=updateCursor.offsets;
   let low=0,high=offsets.length;
   while(low<high){const mid=(low+high)>>>1;if(offsets[mid]<end)low=mid+1;else high=mid;}
-  document.getElementById('cursor-pos').textContent='ln '+(low+1)+', col '+(end-(low?offsets[low-1]+1:0)+1);
+  label.textContent='ln '+(low+1)+', col '+(end-(low?offsets[low-1]+1:0)+1);
 }
 function newlineOffsets(value){
   const result=[];
   for(let at=value.indexOf('\n');at>=0;at=value.indexOf('\n',at+1))result.push(at);
   return result;
-}
-function queueCursorIndex(value,tab){
-  if(!queueCursorIndex.submit){
-    const source=newlineOffsets.toString()+'\nself.onmessage=e=>{try{const result=Uint32Array.from(newlineOffsets(e.data));self.postMessage({result},[result.buffer]);}catch(error){self.postMessage({error:String(error.message||error)});}};';
-    queueCursorIndex.submit=createLatestTextJob(job=>runBackgroundTextJob(source,job.value,8000),(job,result)=>{
-      if(getActiveTab()!==job.tab||editor.value!==job.value)return;
-      updateCursor.offsets=result;updateCursor();
-    },job=>{if(getActiveTab()===job.tab&&editor.value===job.value)document.getElementById('cursor-pos').textContent='Line index unavailable';});
-  }
-  queueCursorIndex.submit({value,tab,kind:'cursor'});
 }
 
 // ── Save / Open ───────────────────────────────────────────

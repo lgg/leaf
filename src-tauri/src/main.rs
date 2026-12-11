@@ -146,8 +146,35 @@ fn open_regular_file(path: &Path) -> std::io::Result<(fs::File, fs::Metadata)> {
     {
         use std::os::windows::fs::MetadataExt;
         if after.file_attributes() & 0x400 != 0 { return Err(invalid()); }
+        let current=options.open(path)?;
+        let current_meta=current.metadata()?;
+        if !current_meta.file_type().is_file()||current_meta.file_attributes()&0x400!=0||
+           windows_file_identity(&file)?!=windows_file_identity(&current)? { return Err(invalid()); }
     }
     Ok((file, after))
+}
+
+#[cfg(windows)]
+fn windows_file_identity(file:&fs::File)->std::io::Result<(u32,u64)> {
+    use std::os::windows::io::AsRawHandle;
+    #[repr(C)]
+    struct FileTime { low:u32, high:u32 }
+    #[repr(C)]
+    struct ByHandleFileInformation {
+        attributes:u32, creation:FileTime, access:FileTime, write:FileTime,
+        volume:u32, size_high:u32, size_low:u32, links:u32, index_high:u32, index_low:u32,
+    }
+    #[link(name="Kernel32")]
+    extern "system" {
+        fn GetFileInformationByHandle(handle:*mut std::ffi::c_void, info:*mut ByHandleFileInformation)->i32;
+    }
+    let mut info=std::mem::MaybeUninit::<ByHandleFileInformation>::uninit();
+    // SAFETY: the live file handle and SDK-layout out buffer remain valid
+    // throughout the call. Only a successful API result initializes the data.
+    let ok=unsafe{GetFileInformationByHandle(file.as_raw_handle(),info.as_mut_ptr())};
+    if ok==0{return Err(std::io::Error::last_os_error());}
+    let info=unsafe{info.assume_init()};
+    Ok((info.volume,(u64::from(info.index_high)<<32)|u64::from(info.index_low)))
 }
 
 // Hash a validated file handle. The replacement path separately preserves
@@ -473,9 +500,8 @@ fn write_checked(
     contents: &str,
     revisions: Option<(&str, &str)>, // expected by tab, most recently authorized
 ) -> Result<Document, String> {
-    if !is_text(destination) {
-        return Err("Choose a .md or .txt filename.".into());
-    }
+    let canonical=canonical_save_destination(destination)?;
+    let destination=canonical.as_path();
     if contents.len() > 32 * 1024 * 1024 {
         return Err("Document exceeds the 32 MB safety limit.".into());
     }
@@ -483,7 +509,7 @@ fn write_checked(
         if authorized != expected {
             return Err("The active file revision changed. Reopen or use Save As.".into());
         }
-        let disk = read_document(destination)?;
+        let disk=read_session_document(destination.to_str().ok_or("Invalid save destination.")?)?;
         if disk.revision != expected {
             return Err("The file changed outside Leaf. Your edits are intact. Use Save As.".into());
         }
@@ -510,7 +536,7 @@ fn write_checked(
 }
 
 fn verify_saved_document(destination: &Path, contents: &str) -> Result<Document, String> {
-    let saved = read_document(destination)?;
+    let saved=read_session_document(destination.to_str().ok_or("Invalid save destination.")?)?;
     if saved.revision != digest(contents.as_bytes()) {
         return Err("The file changed again after writing. Your draft remains open; verify the destination.".into());
     }
