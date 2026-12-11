@@ -41,4 +41,6 @@ if ($result.Errors.HasErrors) {
 if (-not [IO.File]::Exists($outputPath)) { throw 'Windows installer was not generated.' }
 $process = Start-Process -FilePath $outputPath -ArgumentList '/verify' -NoNewWindow -Wait -PassThru
 if ($process.ExitCode -ne 0) { throw 'Embedded installer payload SHA-256 verification failed.' }
+$selfTest = Start-Process -FilePath $outputPath -ArgumentList '/self-test' -NoNewWindow -Wait -PassThru
+if ($selfTest.ExitCode -ne 0) { throw 'Installer rollback self-test failed.' }
 Write-Output 'Unsigned Windows setup compiled and embedded payload verified without installing anything on the runner.'

@@ -132,7 +132,7 @@ function WaitForPortableReady($child, [string]$marker, [int]$seconds) {
     $child.Refresh()
     if ($child.HasExited) { return $false }
     if (Test-Path -LiteralPath $marker -PathType Leaf) {
-      if ([IO.File]::ReadAllText($marker) -ceq 'ready') { return $true }
+      try { if ([IO.File]::ReadAllText($marker) -ceq 'ready') { return $true } } catch [IO.IOException] {}
     }
     if ($child.WaitForExit(250)) { return $false }
   }
@@ -207,6 +207,7 @@ if ($Mode -eq 'Check' -or $Mode -eq 'Download') {
 if ($Mode -eq 'Apply') {
   if ($WaitPid -le 0 -or -not $Package -or -not $Target -or $ExpectedSha -notmatch '^[0-9a-f]{64}$') { Fail 'Invalid update handoff.' }
   $failure = Join-Path ([IO.Path]::GetDirectoryName($Package)) 'update-error.log'
+  $backup = $null
   try {
     Wait-Process -Id $WaitPid -Timeout 120 -ErrorAction SilentlyContinue
     if (Get-Process -Id $WaitPid -ErrorAction SilentlyContinue) { Fail 'Leaf did not exit before updating.' }
@@ -228,19 +229,35 @@ if ($Mode -eq 'Apply') {
         $dest = [IO.File]::Open($staged,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
         try { $source.CopyTo($dest); $dest.Flush($true) } finally { $source.Dispose(); $dest.Dispose() }
         if (-not (Test-Path -LiteralPath $Target -PathType Leaf)) { Fail 'Original portable EXE is missing.' }
-        [IO.File]::Replace($staged,$Target,$backup,$true)
+        $oldHash = Sha256 $Target
+        $newHash = Sha256 $staged
+        [IO.File]::Replace($staged,$Target,$backup,$false)
         $marker = Join-Path ([IO.Path]::GetDirectoryName($Package)) ('.leaf-ready-' + [Guid]::NewGuid().ToString('N') + '.signal')
         $oldReady = $env:LEAF_UPDATE_READY_FILE
         $child = $null
         try {
           $env:LEAF_UPDATE_READY_FILE = $marker
           $child = Start-Process -FilePath $Target -PassThru
-          if (-not (WaitForPortableReady $child $marker 30)) { Fail 'New Leaf did not confirm successful startup.' }
+          if (-not (WaitForPortableReady $child $marker 30)) {
+            Add-Type -AssemblyName System.Windows.Forms
+            $child.Refresh()
+            if (-not $child.HasExited) {
+              $answer = [System.Windows.Forms.MessageBox]::Show(
+                "Leaf did not confirm startup. Your previous executable is preserved. Close the new Leaf window, then choose Yes to restore the previous version. Choose No to retain both versions.",
+                'Leaf update recovery',[System.Windows.Forms.MessageBoxButtons]::YesNo,[System.Windows.Forms.MessageBoxIcon]::Warning)
+              if ($answer -eq [System.Windows.Forms.DialogResult]::Yes) {
+                [void]$child.WaitForExit(120000)
+              }
+            }
+            Fail 'New Leaf did not confirm successful startup.'
+          }
           Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
         } catch {
           # Never terminate a live editor just to roll back: it could hold new edits.
           if ($null -eq $child -or $child.HasExited) {
-            [IO.File]::Replace($backup,$Target,$null,$true)
+            if ((Sha256 $backup) -ne $oldHash -or (Sha256 $Target) -ne $newHash) { Fail 'Update files changed; automatic rollback was blocked.' }
+            $failedUpdate = Join-Path ([IO.Path]::GetDirectoryName($Target)) ('.leaf-failed-update-' + [Guid]::NewGuid().ToString('N') + '.exe')
+            [IO.File]::Replace($backup,$Target,$failedUpdate,$false)
             if ($null -eq $oldReady) { Remove-Item Env:LEAF_UPDATE_READY_FILE -ErrorAction SilentlyContinue }
             else { $env:LEAF_UPDATE_READY_FILE = $oldReady }
             Start-Process -FilePath $Target | Out-Null
@@ -262,6 +279,14 @@ if ($Mode -eq 'Apply') {
   } catch {
     # Local error log only: do not publish user paths or file contents.
     [IO.File]::WriteAllText($failure,'Update failed. Leaf files were not intentionally erased. Please retry via GitHub Releases.')
+    try {
+      Add-Type -AssemblyName System.Windows.Forms
+      $message = 'Leaf update could not finish. Open GitHub Releases to retry.'
+      if ($backup -and (Test-Path -LiteralPath $backup -PathType Leaf)) {
+        $message += "`r`n`r`nYour previous executable is preserved at: $backup`r`nClose Leaf before restoring or opening it."
+      }
+      [void][System.Windows.Forms.MessageBox]::Show($message,'Leaf update recovery',[System.Windows.Forms.MessageBoxButtons]::OK,[System.Windows.Forms.MessageBoxIcon]::Warning)
+    } catch {}
     exit 1
   }
   exit 0

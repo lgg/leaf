@@ -708,9 +708,10 @@
   });
   // One lightweight check after restoration, no silent downloads or repeated
   // polling. A manual Check updates button remains available in Settings → About.
-  desktopPlatform.then(platform => {
-    if (platform === 'windows') {
-      setTimeout(() => { checkUpdates(false).catch(() => {}); }, 2000);
+  desktopPlatform.then(async platform => {
+    if(startupRestore)await startupRestore;
+    if (platform === 'windows'&&!restoring&&!closing) {
+      setTimeout(() => { checkUpdates(false).catch(()=>workspaceNotice('Update check could not complete.')); }, 2000);
     }
   });
 

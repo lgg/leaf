@@ -172,7 +172,7 @@ pub(crate) async fn desktop_apply_update(app: tauri::AppHandle, tag: String) -> 
     {
         tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<UpdaterState>();
-        let guard = state.pending.lock().map_err(|_| "Updater queue unavailable.")?;
+        let mut guard = state.pending.lock().map_err(|_| "Updater queue unavailable.")?;
         let pending = guard.as_ref().ok_or("Download an update first.")?;
         if pending.tag != tag || !checked_tag(&pending.tag) || pending.mode != mode()?
             || sha_file(&pending.path)? != pending.sha256 {
@@ -191,6 +191,7 @@ pub(crate) async fn desktop_apply_update(app: tauri::AppHandle, tag: String) -> 
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW)
             .spawn().map_err(|_| "Cannot launch the update handoff helper.")?;
+        *guard=None;
         Ok(())
         }).await.map_err(|_| "Update handoff interrupted.".to_string())?
     }
